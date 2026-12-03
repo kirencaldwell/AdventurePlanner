@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { handleAsk } from './askHandler.js';
+import { handleGearJson, handleGearMcp } from './gearHandler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,6 +51,8 @@ app.post('/api/trips', async (req, res) => {
 });
 
 app.post('/api/ask', handleAsk);
+app.all('/api/mcp', handleGearMcp);
+app.all('/api/gear', handleGearJson);
 
 // 2. STATIC FILES SECOND
 const distPath = path.join(__dirname, '..', 'dist');
