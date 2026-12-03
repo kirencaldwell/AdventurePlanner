@@ -3,6 +3,7 @@ import './GearCloset.css';
 import type { GearClosetItem } from './types';
 import { GEAR_CLOSET_CATEGORIES } from './constants';
 import { confirmDialog } from './dialogs';
+import { GearAccessModal } from './GearAccessModal';
 
 interface GearClosetProps {
   items: GearClosetItem[];
@@ -22,6 +23,7 @@ export const GearClosetView: React.FC<GearClosetProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isAccessOpen, setIsAccessOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<GearClosetItem | null>(null);
 
   // Form state
@@ -143,6 +145,7 @@ export const GearClosetView: React.FC<GearClosetProps> = ({
 
   return (
     <div className="gear-closet-container">
+      {isAccessOpen && <GearAccessModal onClose={() => setIsAccessOpen(false)} />}
       <div className="gear-closet-header">
         <div className="gear-closet-title-section">
           <h1>📦 Gear Closet</h1>
@@ -210,6 +213,9 @@ export const GearClosetView: React.FC<GearClosetProps> = ({
               ✨ Load Sample Gear
             </button>
           )}
+          <button type="button" className="btn-sample-gear" onClick={() => setIsAccessOpen(true)}>
+            🔗 Connect other apps
+          </button>
           <button type="button" className="btn-add-gear" onClick={openAddModal}>
             + Add Gear Item
           </button>
