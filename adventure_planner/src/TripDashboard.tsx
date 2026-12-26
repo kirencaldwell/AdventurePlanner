@@ -103,12 +103,13 @@ export const TripDashboard = ({
       && matchesPresence(filters.debriefComment, hasDebriefComment);
   });
 
-  // Past: trips marked completed. Coming up: dated trips that haven't ended yet.
+  // Coming up: dated trips whose last day is today or later, even if already marked completed.
+  // Past: completed trips whose last day was yesterday or earlier (or that have no dates).
   // Ideas: everything else, including dated trips that ended without being completed.
   const today = getTodayString();
   const getTripSection = (trip: Trip): 'upcoming' | 'ideas' | 'past' => {
-    if (trip.completed) return 'past';
     if (trip.startDate && getTripEndDate(trip) >= today) return 'upcoming';
+    if (trip.completed) return 'past';
     return 'ideas';
   };
   // Coming up: soonest first. Ideas: most recently edited first. Past: most recent first.

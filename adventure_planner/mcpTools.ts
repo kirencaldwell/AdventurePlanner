@@ -313,9 +313,9 @@ function endDate(trip: StoredTrip): string | null {
 /** Same buckets as the dashboard: Coming up, Ideas, Past, plus templates. */
 function tripStatus(trip: StoredTrip): 'template' | 'past' | 'upcoming' | 'idea' {
   if (trip.isTemplate) return 'template';
-  if (trip.completed) return 'past';
   const end = endDate(trip);
-  return end && end >= todayString() ? 'upcoming' : 'idea';
+  if (end && end >= todayString()) return 'upcoming';
+  return trip.completed ? 'past' : 'idea';
 }
 
 function packingCounts(trip: StoredTrip) {
@@ -738,7 +738,7 @@ export const TOOLS: ToolDefinition[] = [
   tool({
     name: 'list_trips',
     title: 'List trips',
-    description: 'List trips you own or that were shared with you. status: upcoming (dated, not over), idea (undated, or ended without being marked done), past (marked completed), template.',
+    description: 'List trips you own or that were shared with you. status: upcoming (dated, not over), idea (undated, or ended without being marked done), past (marked completed and last day before today), template.',
     inputSchema: object({
       status: { type: 'string', enum: ['upcoming', 'idea', 'past', 'template', 'all'], description: 'Defaults to all trips except templates.' },
       query: { type: 'string', description: 'Words to match in the name, tags, people or locations.' },

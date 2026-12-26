@@ -1813,7 +1813,8 @@ function App() {
       })),
       tags: [...(sourceTrip.tags || [])],
       isTemplate,
-      completed: resetTripDetails ? false : sourceTrip.completed,
+      // A copy is a new trip: it starts not completed and without the original's Strava posts.
+      completed: false,
       startDate: resetTripDetails ? '' : sourceTrip.startDate || '',
       days: (sourceTrip.days || []).map(day => ({
         ...day,
@@ -1821,7 +1822,7 @@ function App() {
         activities: (day.activities || []).map(activity => ({ ...activity, id: generateId() })),
       })),
       debriefDiscussions: resetTripDetails ? [] : [...(sourceTrip.debriefDiscussions || [])],
-      debriefStravaEmbeds: resetTripDetails ? [] : [...(sourceTrip.debriefStravaEmbeds || [])],
+      debriefStravaEmbeds: [],
       weatherStatus: resetTripDetails ? undefined : sourceTrip.weatherStatus,
       weatherData: resetTripDetails ? undefined : sourceTrip.weatherData,
       lastWeatherUpdate: resetTripDetails ? undefined : sourceTrip.lastWeatherUpdate,
