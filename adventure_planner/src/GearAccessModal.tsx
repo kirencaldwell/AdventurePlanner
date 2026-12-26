@@ -10,6 +10,7 @@ interface GearAccessModalProps {
 interface KeyInfo {
   created_at: string;
   last_used_at: string | null;
+  can_write?: boolean;
 }
 
 const formatDate = (value: string) => new Date(value).toLocaleString();
@@ -20,14 +21,22 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [allowEdits, setAllowEdits] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const { data, error: loadError } = await supabase
+      let { data, error: loadError } = await supabase
         .from('gear_access_tokens')
-        .select('created_at, last_used_at')
+        .select('created_at, last_used_at, can_write')
         .maybeSingle();
+      if (loadError) {
+        // Before the read/write migration runs there is no can_write column.
+        ({ data, error: loadError } = await supabase
+          .from('gear_access_tokens')
+          .select('created_at, last_used_at')
+          .maybeSingle());
+      }
       if (cancelled) return;
       if (loadError) {
         console.error('Failed to load gear access key:', loadError);
@@ -54,15 +63,17 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
     }
     setError(null);
     setLoading(true);
-    const { data, error: createError } = await supabase.rpc('create_gear_access_token');
+    const { data, error: createError } = await supabase.rpc('create_gear_access_token', { p_can_write: allowEdits });
     setLoading(false);
     if (createError || typeof data !== 'string') {
       console.error('Failed to create gear access key:', createError);
-      setError('Could not create a key. Try again shortly.');
+      setError(allowEdits
+        ? 'Could not create a key. If this keeps happening, the read/write migration may not have been run yet.'
+        : 'Could not create a key. Try again shortly.');
       return;
     }
     setNewKey(data);
-    setKeyInfo({ created_at: new Date().toISOString(), last_used_at: null });
+    setKeyInfo({ created_at: new Date().toISOString(), last_used_at: null, can_write: allowEdits });
   };
 
   const revokeKey = async () => {
@@ -114,15 +125,17 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
 
         <div className="invite-link-section">
           <p>
-            Give Claude (or any other app) read-only access to your gear closet. It can see item names,
-            categories, weights and notes, but can't change anything or see your trips.
+            Give Claude (or any other app) access to your gear closet, your trips (including trips shared
+            with you), itineraries and packing lists. Without edits it can only read them. With edits it can
+            also add and change gear, trips, itinerary days and packing items, and set packing statuses.
+            It never sees or changes who a trip is shared with.
           </p>
 
           {newKey ? (
             <>
               <p className="link-sharing-warning" role="note">
-                ⚠️ Copy these now. The key is only shown once. Anyone with these links can read your gear closet,
-                so treat them like a password.
+                ⚠️ Copy these now. The key is only shown once. Anyone with these links can
+                {keyInfo?.can_write ? ' read and change' : ' read'} your gear and trips, so treat them like a password.
               </p>
               {links.map((link) => (
                 <div key={link.label} style={{ marginBottom: '0.75rem' }}>
@@ -149,7 +162,7 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
             <p>Loading…</p>
           ) : keyInfo ? (
             <p>
-              Access is on. Key created {formatDate(keyInfo.created_at)}
+              Access is on ({keyInfo.can_write ? 'read and edit' : 'read-only'}). Key created {formatDate(keyInfo.created_at)}
               {keyInfo.last_used_at ? `, last used ${formatDate(keyInfo.last_used_at)}` : ', not used yet'}.
               If you've lost the link, create a new key.
             </p>
@@ -158,6 +171,19 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
           )}
 
           {error && <p className="share-error">{error}</p>}
+
+          <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', marginTop: '0.75rem' }}>
+            <input
+              type="checkbox"
+              checked={allowEdits}
+              onChange={(e) => setAllowEdits(e.target.checked)}
+              disabled={loading}
+            />
+            <span>
+              Allow edits to gear, trips and packing lists. Applies to the key you create next; an existing
+              key keeps its access until you replace it.
+            </span>
+          </label>
 
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
             <button type="button" className="copy-link-btn" onClick={createKey} disabled={loading}>

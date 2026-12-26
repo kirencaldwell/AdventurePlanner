@@ -36,6 +36,10 @@ function App() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [dashboardFilters, setDashboardFilters] = useState(createDefaultTripDashboardFilters);
   const tripSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  // The last version of each trip sent to Supabase. Only trips that changed
+  // since are saved, so trips edited elsewhere (another device, a helper, or
+  // the Claude connector) aren't overwritten by this tab's stale copy.
+  const lastSavedTripsRef = useRef<Map<string, Trip>>(new Map());
   const [gearCloset, setGearCloset] = useState<GearClosetItem[]>([]);
 
   const [initialTargetTripId] = useState<string | null>(() => {
@@ -584,7 +588,10 @@ function App() {
     if (!user || isInitialLoad || trips.length === 0) return;
 
     const timeoutId = setTimeout(() => {
-      const upsertData = trips.map(t => ({
+      const changedTrips = trips.filter(t => lastSavedTripsRef.current.get(t.id) !== t);
+      if (changedTrips.length === 0) return;
+      changedTrips.forEach(t => lastSavedTripsRef.current.set(t.id, t));
+      const upsertData = changedTrips.map(t => ({
         id: t.id,
         name: t.name,
         people: t.people,
@@ -608,6 +615,10 @@ function App() {
         const { error } = await supabase.from('trips').upsert(upsertData);
         if (error) {
           console.error('Failed to save trips to Supabase:', error);
+          // Try these trips again on the next change.
+          changedTrips.forEach(t => {
+            if (lastSavedTripsRef.current.get(t.id) === t) lastSavedTripsRef.current.delete(t.id);
+          });
           setToastMessage(`Couldn't save your changes: ${error.message}`);
           setTimeout(() => setToastMessage(null), 6000);
         } else {
@@ -621,11 +632,15 @@ function App() {
     return () => clearTimeout(timeoutId);
   }, [trips, isInitialLoad, user]);
 
+  // The last version of each gear item sent to (or loaded from) Supabase.
+  const lastSavedGearRef = useRef<Map<string, GearClosetItem>>(new Map());
+
   // Load gear closet from Supabase when user is set
   useEffect(() => {
     if (!user) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the gear closet when the user signs out
       setGearCloset([]);
+      lastSavedGearRef.current = new Map();
       return;
     }
 
@@ -653,6 +668,7 @@ function App() {
             description: row.description ?? undefined,
             lastModified: row.last_modified ? Number(row.last_modified) : undefined,
           }));
+          lastSavedGearRef.current = new Map(mapped.map(item => [item.id, item]));
           setGearCloset(mapped);
         }
       } catch (err) {
@@ -663,19 +679,24 @@ function App() {
     loadGearCloset();
   }, [user]);
 
-  // Save gear closet to Supabase on change (debounced)
-  const prevGearClosetRef = useRef<GearClosetItem[]>([]);
+  // Save gear closet to Supabase on change (debounced). Only items that
+  // changed since the last save are written, and only items this tab saved
+  // and then removed are deleted, so edits made elsewhere (another device or
+  // the Claude connector) aren't overwritten by this tab's stale copy.
   useEffect(() => {
     if (!user || isInitialLoad) return;
 
-    const prev = prevGearClosetRef.current;
-    const current = gearCloset;
-    prevGearClosetRef.current = current;
-
     const timeoutId = setTimeout(async () => {
-      // Upsert all current items
-      if (current.length > 0) {
-        const upsertData = current.map(item => ({
+      const saved = lastSavedGearRef.current;
+      const current = gearCloset;
+      const changed = current.filter(item => saved.get(item.id) !== item);
+      const currentIds = new Set(current.map(item => item.id));
+      const deletedIds = [...saved.keys()].filter(id => !currentIds.has(id));
+      changed.forEach(item => saved.set(item.id, item));
+      deletedIds.forEach(id => saved.delete(id));
+
+      if (changed.length > 0) {
+        const upsertData = changed.map(item => ({
           id: item.id,
           user_id: user.id,
           name: item.name,
@@ -689,13 +710,12 @@ function App() {
         const { error: upsertError } = await supabase.from('gear_closet').upsert(upsertData);
         if (upsertError) {
           console.error('Failed to save gear closet to Supabase:', upsertError);
+          changed.forEach(item => {
+            if (saved.get(item.id) === item) saved.delete(item.id);
+          });
         }
       }
 
-      // Delete items that were removed
-      const prevIds = new Set(prev.map(i => i.id));
-      const currentIds = new Set(current.map(i => i.id));
-      const deletedIds = [...prevIds].filter(id => !currentIds.has(id));
       if (deletedIds.length > 0) {
         const { error: deleteError } = await supabase
           .from('gear_closet')
