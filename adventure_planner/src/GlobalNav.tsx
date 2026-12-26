@@ -7,6 +7,7 @@ interface GlobalNavProps {
   onOpenDashboard: () => void;
   onOpenGearCloset: () => void;
   onOpenTemplates: () => void;
+  onOpenSettings: () => void;
   onSignOut: () => void;
 }
 
@@ -17,6 +18,7 @@ export function GlobalNav({
   onOpenDashboard,
   onOpenGearCloset,
   onOpenTemplates,
+  onOpenSettings,
   onSignOut,
 }: GlobalNavProps) {
   return (
@@ -53,6 +55,15 @@ export function GlobalNav({
           <span className="logged-in-label">Logged in as: </span>
           <strong className="user-email-strong">{userEmail}</strong>
         </span>
+        <button
+          type="button"
+          className={`nav-link-btn nav-settings-btn ${view === 'settings' ? 'active' : ''}`}
+          onClick={onOpenSettings}
+          aria-label="Settings"
+          title="Settings"
+        >
+          ⚙️<span className="nav-settings-label">Settings</span>
+        </button>
         <button onClick={onSignOut} className="logout-btn">Log Out</button>
       </div>
     </nav>

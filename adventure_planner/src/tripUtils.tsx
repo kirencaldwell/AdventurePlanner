@@ -116,7 +116,7 @@ export const STORAGE_KEYS = {
   activeTab: 'adventure-planner-active-tab',
 };
 
-export type AppView = 'dashboard' | 'trip-detail' | 'gear-closet' | 'templates';
+export type AppView = 'dashboard' | 'trip-detail' | 'gear-closet' | 'templates' | 'settings';
 
 export const getStoredViewState = (): { view: AppView; currentTripId: string | null; activeTab: string } | null => {
   if (typeof window === 'undefined') return null;

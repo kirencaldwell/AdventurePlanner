@@ -6,6 +6,7 @@ import { DebriefTab } from './DebriefTab';
 import { GearClosetView } from './GearCloset';
 import { GearClosetModal } from './GearClosetModal';
 import { GlobalNav } from './GlobalNav';
+import { SettingsView } from './SettingsView';
 import LocationMapPicker from './LocationMapPicker';
 import { NotPackedTab } from './NotPackedTab';
 import { PackingListTab } from './PackingListTab';
@@ -173,8 +174,8 @@ function App() {
         url.searchParams.delete('trip');
         url.searchParams.delete('tripId');
         url.searchParams.delete('join');
-      } else if (view === 'templates') {
-        url.searchParams.set('view', 'templates');
+      } else if (view === 'templates' || view === 'settings') {
+        url.searchParams.set('view', view);
         url.searchParams.delete('trip');
         url.searchParams.delete('tripId');
         url.searchParams.delete('join');
@@ -227,7 +228,7 @@ function App() {
       }
 
       const params = new URLSearchParams(window.location.search);
-      if (params.get('view') === 'gear-closet' || params.get('view') === 'templates') {
+      if (params.get('view') === 'gear-closet' || params.get('view') === 'templates' || params.get('view') === 'settings') {
         setView(params.get('view') as AppView);
         setCurrentTripId(null);
       } else {
@@ -312,6 +313,7 @@ function App() {
         const shouldRestoreView = Boolean(restoredState && (
           restoredState.view === 'templates'
           || restoredState.view === 'gear-closet'
+          || restoredState.view === 'settings'
           || (restoredState.view === 'trip-detail' && restoredState.currentTripId)
         ));
         if (!shouldRestoreView) {
@@ -2260,6 +2262,12 @@ function App() {
     setView('gear-closet');
   };
 
+  const openSettings = () => {
+    setAccessDeniedTrip(null);
+    setCurrentTripId(null);
+    setView('settings');
+  };
+
   const openTemplates = () => {
     setAccessDeniedTrip(null);
     setCurrentTripId(null);
@@ -2280,6 +2288,7 @@ function App() {
       onOpenDashboard={navigateToDashboard}
       onOpenGearCloset={openGearCloset}
       onOpenTemplates={openTemplates}
+      onOpenSettings={openSettings}
       onSignOut={() => supabase.auth.signOut()}
     />
   );
@@ -2295,6 +2304,16 @@ function App() {
           onEditTemplate={editTemplate}
           onDeleteTemplate={deleteTemplate}
         />
+        {toastMessage && <div className="app-toast" role="status">{toastMessage}</div>}
+      </>
+    );
+  }
+
+  if (user && view === 'settings') {
+    return (
+      <>
+        {globalNav}
+        <SettingsView userEmail={user.email} onSignOut={() => supabase.auth.signOut()} />
         {toastMessage && <div className="app-toast" role="status">{toastMessage}</div>}
       </>
     );

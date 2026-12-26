@@ -3,9 +3,6 @@ import './ShareModal.css';
 import { supabase } from './supabaseClient';
 import { confirmDialog } from './dialogs';
 
-interface GearAccessModalProps {
-  onClose: () => void;
-}
 
 interface KeyInfo {
   created_at: string;
@@ -15,7 +12,7 @@ interface KeyInfo {
 
 const formatDate = (value: string) => new Date(value).toLocaleString();
 
-export function GearAccessModal({ onClose }: GearAccessModalProps) {
+export function ConnectAppsPanel() {
   const [keyInfo, setKeyInfo] = useState<KeyInfo | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -116,14 +113,7 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
     : [];
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>Connect other apps</h2>
-          <button className="close-btn" onClick={onClose} aria-label="Close">×</button>
-        </div>
-
-        <div className="invite-link-section">
+        <div className="invite-link-section connect-apps-panel">
           <p>
             Give Claude (or any other app) access to your gear closet, your trips (including trips shared
             with you), itineraries and packing lists. Without edits it can only read them. With edits it can
@@ -196,7 +186,5 @@ export function GearAccessModal({ onClose }: GearAccessModalProps) {
             )}
           </div>
         </div>
-      </div>
-    </div>
   );
 }
