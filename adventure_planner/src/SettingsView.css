@@ -1,0 +1,45 @@
+.settings-view {
+  max-width: 760px;
+}
+
+.settings-section {
+  background: #161b22;
+  border: 1px solid rgba(240, 246, 252, 0.1);
+  border-radius: 12px;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.settings-section h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.85rem 0;
+  color: #f0f6fc;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  color: #c9d1d9;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.settings-section .connect-apps-panel {
+  margin-bottom: 0;
+}
+
+.settings-section .connect-apps-panel p,
+.settings-section .connect-apps-panel label {
+  font-size: 0.9rem;
+  color: #c9d1d9;
+  line-height: 1.45;
+}
+
+@media (max-width: 768px) {
+  .nav-settings-label {
+    display: none;
+  }
+}

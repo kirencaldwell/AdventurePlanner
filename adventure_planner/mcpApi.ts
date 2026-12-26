@@ -48,10 +48,10 @@ export async function rpc<T>(name: string, args: Record<string, unknown>): Promi
   const code = parsed.code ?? '';
 
   if (message.startsWith('ap_key_invalid')) {
-    throw new AuthError('This access key is not valid. Create a new one in the Gear Closet under "Connect other apps".');
+    throw new AuthError('This access key is not valid. Create a new one in Adventure Planner under Settings → Connect Claude and other apps.');
   }
   if (message.startsWith('ap_key_read_only')) {
-    throw new ToolError('This access key is read-only. To allow changes, create a new key in the Gear Closet under "Connect other apps" with "Allow edits" turned on, and update the connector URL.');
+    throw new ToolError('This access key is read-only. To allow changes, create a new key in Adventure Planner under Settings → Connect Claude and other apps with "Allow edits" turned on, and update the connector URL.');
   }
   if (message.startsWith('ap_not_found')) {
     throw new ToolError(`Not found or not yours: ${message.replace(/^ap_not_found:\s*/, '')}`);
@@ -95,7 +95,7 @@ export function toGearItem(row: Record<string, unknown>): GearItem {
 export async function fetchGearCloset(accessKey: string | undefined): Promise<GearItem[]> {
   if (!accessKey) throw new AuthError('Missing access key.');
   const data = await rpc<unknown>('get_gear_closet_by_token', { p_token: accessKey });
-  if (!Array.isArray(data)) throw new AuthError('This access key is not valid. Create a new one in the Gear Closet under "Connect other apps".');
+  if (!Array.isArray(data)) throw new AuthError('This access key is not valid. Create a new one in Adventure Planner under Settings → Connect Claude and other apps.');
   return data.map((row: Record<string, unknown>) => toGearItem(row));
 }
 

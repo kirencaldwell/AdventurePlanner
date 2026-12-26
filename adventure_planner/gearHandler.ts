@@ -6,8 +6,8 @@
 //   changes them. The tools are in mcpTools.ts.
 // - handleGearJson: the gear closet as a plain JSON download.
 //
-// Both authenticate with a personal access key made in the Gear Closet
-// ("Connect other apps"). The key may come as `?key=` (claude.ai connectors
+// Both authenticate with a personal access key made in Settings
+// ("Connect Claude and other apps"). The key may come as `?key=` (claude.ai connectors
 // only take a URL) or as an `Authorization: Bearer` header. Data is read and
 // written with the anon key through SECURITY DEFINER database functions that
 // only touch the key owner's data (see mcpApi.ts); the service role key is
