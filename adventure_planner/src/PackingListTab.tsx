@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
+import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { DEFAULT_STATUSES } from './constants';
 import { calcPersonPackingStats, formatWeight, renderTextWithLinks, toOz } from './tripUtils';
-import type { Category, GearClosetItem, Item, Person, StatusId, Trip } from './types';
+import type { Category, GearClosetItem, Item, NewItemOptions, Person, StatusId, Trip } from './types';
 import './PackingListTab.css';
 
 interface PackingListTabProps {
   activeCategory: Category;
   setCopyListModalOpen: Dispatch<SetStateAction<boolean>>;
   deleteCategory: (id: string) => Promise<void>;
-  newItemDrafts: Record<string, string>;
-  setNewItemDrafts: Dispatch<SetStateAction<Record<string, string>>>;
-  addItem: (categoryId: string, name: string) => void;
+  addItem: (categoryId: string, name: string, options?: NewItemOptions) => void;
   currentTrip: Trip;
   currentUserId?: string;
   gearCloset: GearClosetItem[];
@@ -67,8 +65,6 @@ export function PackingListTab({
   activeCategory,
   setCopyListModalOpen,
   deleteCategory,
-  newItemDrafts,
-  setNewItemDrafts,
   addItem,
   currentTrip,
   currentUserId,
@@ -96,6 +92,7 @@ export function PackingListTab({
   const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showSkipped, setShowSkipped] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Default to the signed-in user's own list, then the first packer
@@ -132,12 +129,6 @@ export function PackingListTab({
     ? activeCategory.items.filter(item => getStatus(item, person.id) !== 'not-bringing')
     : activeCategory.items;
   const skipped = person ? activeCategory.items.filter(item => getStatus(item, person.id) === 'not-bringing') : [];
-
-  const submitDraft = () => {
-    const name = newItemDrafts[activeCategory.id] || '';
-    addItem(activeCategory.id, name);
-    setNewItemDrafts(prev => ({ ...prev, [activeCategory.id]: '' }));
-  };
 
   const openClosetPicker = (itemId: string | null, personId: string | null) => {
     setClosetPickerCategoryId(activeCategory.id);
@@ -317,32 +308,10 @@ export function PackingListTab({
         ) : (
           <p className="pk-empty">
             {activeCategory.items.length === 0
-              ? 'This list is empty. Add the first item below.'
+              ? 'This list is empty. Tap + to add the first item.'
               : `${person && people.length > 1 ? `${person.name} isn't` : "You're not"} bringing anything on this list.`}
           </p>
         )}
-
-        <div className="pk-add">
-          <span className="pk-add-icon" aria-hidden="true">+</span>
-          <input
-            type="text"
-            aria-label="Add an item"
-            placeholder="Add an item"
-            value={newItemDrafts[activeCategory.id] || ''}
-            onChange={(e) => {
-              setNewItemDrafts(prev => ({
-                ...prev,
-                [activeCategory.id]: e.target.value,
-              }));
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submitDraft();
-            }}
-          />
-          {(newItemDrafts[activeCategory.id] || '').trim() && (
-            <button type="button" className="pk-add-btn" onClick={submitDraft}>Add</button>
-          )}
-        </div>
 
         {skipped.length > 0 && (
           <section className="pk-section">
@@ -353,6 +322,25 @@ export function PackingListTab({
           </section>
         )}
       </div>
+
+      {!openItem && !addOpen && (
+        <button type="button" className="pk-fab" aria-label="Add an item" title="Add an item" onClick={() => setAddOpen(true)}>
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
+
+      {addOpen && (
+        <AddItemSheet
+          listName={activeCategory.name}
+          person={person}
+          showPersonName={people.length > 1}
+          gearCloset={gearCloset}
+          onAdd={(name, options) => addItem(activeCategory.id, name, options)}
+          onClose={() => setAddOpen(false)}
+        />
+      )}
 
       {openItem && (
         <ItemSheet
@@ -452,6 +440,183 @@ function StatusStrip({ itemName, status, onChange }: StatusStripProps) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// Height of the on-screen keyboard (or anything else covering the bottom of the window), so sheets can sit above it
+function useKeyboardInset() {
+  const [inset, setInset] = useState(0);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      setInset(Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)));
+    };
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+    };
+  }, []);
+  return inset;
+}
+
+interface AddItemSheetProps {
+  listName: string;
+  person?: Person;
+  showPersonName: boolean;
+  gearCloset: GearClosetItem[];
+  onAdd: (name: string, options: NewItemOptions) => void;
+  onClose: () => void;
+}
+
+function AddItemSheet({ listName, person, showPersonName, gearCloset, onAdd, onClose }: AddItemSheetProps) {
+  const [name, setName] = useState('');
+  const [statusId, setStatusId] = useState<StatusId>('not-packed');
+  const [gearItem, setGearItem] = useState<GearClosetItem | null>(null);
+  const [lastAdded, setLastAdded] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  const keyboardInset = useKeyboardInset();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Closet items whose name or description matches what's typed
+  const query = name.trim().toLowerCase();
+  const matches = !gearItem && query.length > 0
+    ? gearCloset
+        .filter(g => g.name.toLowerCase().includes(query) || (g.description || '').toLowerCase().includes(query))
+        .slice(0, 4)
+    : [];
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    onAdd(trimmed, {
+      personId: person?.id,
+      statusId: person ? statusId : undefined,
+      gearItem: gearItem || undefined,
+    });
+    setLastAdded(trimmed);
+    setName('');
+    setGearItem(null);
+    setStatusId('not-packed');
+    inputRef.current?.focus();
+  };
+
+  const gearWeight = gearItem && gearItem.weight !== undefined && gearItem.weight !== ''
+    ? formatWeight(toOz(gearItem.weight, gearItem.weightUnit))
+    : null;
+
+  return (
+    <div className="pk-sheet-scrim pk-add-scrim" style={{ paddingBottom: keyboardInset }} onClick={onClose}>
+      <form
+        className="pk-sheet pk-add-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pk-add-title"
+        onClick={e => e.stopPropagation()}
+        onSubmit={submit}
+      >
+        <div className="pk-sheet-head">
+          <div>
+            <h3 id="pk-add-title">Add to {listName}</h3>
+            <p className="pk-summary" aria-live="polite">
+              {lastAdded ? <>Added “{lastAdded}”. Add another, or tap Done.</> : showPersonName && person ? `On ${person.name}'s list` : '\u00a0'}
+            </p>
+          </div>
+          <button type="button" className="pk-sheet-done" onClick={onClose}>Done</button>
+        </div>
+
+        <div className="pk-add-name">
+          <input
+            ref={inputRef}
+            type="text"
+            aria-label="Item name"
+            placeholder="What are you bringing?"
+            autoComplete="off"
+            enterKeyHint="done"
+            value={name}
+            onChange={e => setName(e.target.value)}
+          />
+          <button type="submit" className="pk-add-submit" disabled={!name.trim()}>Add</button>
+        </div>
+
+        {person && (
+          <div className="pk-field">
+            <span className="pk-label">Status</span>
+            <div className="pk-strip pk-add-strip" role="group" aria-label="Status">
+              {QUICK_STATUSES.map(s => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`pk-strip-btn ${statusId === s.id ? `active pk-status-${s.id}` : ''}`}
+                  aria-pressed={statusId === s.id}
+                  onClick={() => setStatusId(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {gearCloset.length > 0 && (
+          <div className="pk-field">
+            <span className="pk-label">Gear closet</span>
+            {gearItem ? (
+              <div className="pk-add-gear-linked">
+                <span className="pk-add-gear-text">
+                  <strong>🏷 {gearItem.name}</strong>
+                  {gearWeight && <span>{gearWeight}</span>}
+                </span>
+                <button type="button" onClick={() => setGearItem(null)}>Unlink</button>
+              </div>
+            ) : matches.length > 0 ? (
+              <div className="pk-add-gear-list">
+                {matches.map(g => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className="pk-add-gear-option"
+                    onClick={() => {
+                      setGearItem(g);
+                      // Typing was a search, so use the gear's own name; it stays editable before Add
+                      setName(g.name);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <span className="pk-add-gear-text">
+                      <strong>{g.name}</strong>
+                      {g.weight !== undefined && g.weight !== '' && <span>{formatWeight(toOz(g.weight, g.weightUnit))}</span>}
+                    </span>
+                    <span className="pk-add-gear-link">Link</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="pk-add-hint">
+                {query ? 'No matching gear. It will be added without a link.' : 'Start typing to find a match in your gear closet.'}
+              </p>
+            )}
+          </div>
+        )}
+      </form>
     </div>
   );
 }

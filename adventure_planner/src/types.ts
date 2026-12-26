@@ -23,6 +23,13 @@ export interface GearClosetItem {
   lastModified?: number;
 }
 
+// Extra details the add-item sheet can set when an item is created
+export interface NewItemOptions {
+  personId?: string;
+  statusId?: StatusId;
+  gearItem?: GearClosetItem;
+}
+
 export interface Item {
   id: string;
   name: string;

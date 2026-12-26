@@ -25,7 +25,7 @@ import { getSpeechRecognition, type SpeechRecognitionLike } from './speech';
 import { supabase } from './supabaseClient';
 import type { AppView } from './tripUtils';
 import { STORAGE_KEYS, calcPersonPackingStats, calculateTripStats, clearTripParamsFromUrl, createDefaultTripDashboardFilters, formatDiscussionString, formatWeight, generateId, getCurrentUsername, getStoredViewState, getTripIdFromUrl, getTripUrl, normalizeTripCategories, normalizeVoiceItemName, parseDiscussionString, parseStravaEmbeds, parseTripNumber, parseVoicePackingUpdate, updateAutomaticDifficultyTag } from './tripUtils';
-import type { GearClosetItem, StatusId, Trip, TripActivity, TripDay } from './types';
+import type { GearClosetItem, Item, NewItemOptions, StatusId, Trip, TripActivity, TripDay } from './types';
 import type { StartingDayForecast, WeatherRow } from './weatherUtils';
 import { fetchTripDashboardForecast, fetchWeatherForDay, getDayDate, getTodayString, hasForecast, isStormyWeatherCode } from './weatherUtils';
 import './App.css';
@@ -1071,20 +1071,43 @@ function App() {
     }));
   };
 
-  const addItem = (categoryId: string, name: string) => {
-    if (!name.trim()) return;
+  // Add an item, optionally with one person's status and a gear closet link set up front
+  const addItem = (categoryId: string, name: string, options: NewItemOptions = {}) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const { personId, statusId, gearItem } = options;
+    const newItem: Item = { id: generateId(), name: trimmed, personStatuses: {}, isGroupGear: false, quantity: 1 };
+    if (personId && statusId && statusId !== 'not-packed') {
+      newItem.personStatuses = { [personId]: statusId };
+    }
+    if (gearItem) {
+      if (personId) {
+        newItem.personGearItems = {
+          [personId]: {
+            name: gearItem.name,
+            description: gearItem.description,
+            weight: gearItem.weight,
+            weightUnit: gearItem.weightUnit,
+            gearClosetItemId: gearItem.id,
+          },
+        };
+      } else {
+        newItem.description = gearItem.description;
+        newItem.weight = gearItem.weight;
+        newItem.weightUnit = gearItem.weightUnit;
+        newItem.gearClosetItemId = gearItem.id;
+      }
+    }
     updateCurrentTrip(trip => ({
       ...trip,
-      categories: trip.categories.map(cat => 
-        cat.id === categoryId 
-          ? { ...cat, items: [...cat.items, { id: generateId(), name, personStatuses: {}, isGroupGear: false, quantity: 1 }] }
+      categories: trip.categories.map(cat =>
+        cat.id === categoryId
+          ? { ...cat, items: [...cat.items, newItem] }
           : cat
       ),
       lastModified: Date.now(),
     }));
   };
-
-  const [newItemDrafts, setNewItemDrafts] = useState<Record<string, string>>({});
 
   const deleteItem = (categoryId: string, itemId: string) => {
     updateCurrentTrip(trip => ({
@@ -2640,8 +2663,6 @@ function App() {
             activeCategory={activeCategory}
             setCopyListModalOpen={setCopyListModalOpen}
             deleteCategory={deleteCategory}
-            newItemDrafts={newItemDrafts}
-            setNewItemDrafts={setNewItemDrafts}
             addItem={addItem}
             currentTrip={currentTrip}
             currentUserId={user?.id}
