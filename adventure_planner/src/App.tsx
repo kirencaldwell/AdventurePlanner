@@ -35,6 +35,9 @@ import { fetchTripDashboardForecast, fetchWeatherForDay, getDayDate, getTodayStr
 import './App.css';
 import { Analytics } from "@vercel/analytics/react";
 
+// How long before a failed weather lookup for the same trip is tried again.
+const WEATHER_RETRY_MS = 5 * 60 * 1000;
+
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -126,6 +129,10 @@ function App() {
 
   // Forecast data keyed by trip id (7-day dashboard)
   const [forecastData, setForecastData] = useState<Record<string, StartingDayForecast[]>>({});
+  // The trip count the dashboard last requested forecasts for.
+  const dashboardForecastRequestedRef = useRef<number | null>(null);
+  // The last trip weather lookup (trip, dates and locations) and when it ran.
+  const lastWeatherAttemptRef = useRef<{ key: string; at: number } | null>(null);
 
   const [caltopoUrlError, setCaltopoUrlError] = useState<string | null>(null);
   const [weatherRows, setWeatherRows] = useState<WeatherRow[]>([]);
@@ -2234,6 +2241,26 @@ function App() {
       return;
     }
 
+    if (currentTrip.days.some(day => !day.location?.trim())) {
+      setWeatherRows([]);
+      setWeatherError('Add a location to every trip day to view weather.');
+      return;
+    }
+
+    // Don't retry the same failed lookup over and over. A failed refresh
+    // stores empty weather with a new lastWeatherUpdate, which would trigger
+    // the weather effect again right away and loop.
+    const attemptKey = [currentTrip.id, currentTrip.startDate, ...currentTrip.days.map(day => day.location)].join('|');
+    const lastAttempt = lastWeatherAttemptRef.current;
+    // eslint-disable-next-line react-hooks/purity -- runs in an event handler, not during render
+    const attemptedAt = Date.now();
+    if (lastAttempt && lastAttempt.key === attemptKey && attemptedAt - lastAttempt.at < WEATHER_RETRY_MS) {
+      setWeatherRows([]);
+      setWeatherError('Weather could not be loaded for this trip. Try again in a few minutes.');
+      return;
+    }
+    lastWeatherAttemptRef.current = { key: attemptKey, at: attemptedAt };
+
     const refreshedTrips = await refreshAllWeather(true, currentTrip.id);
     const refreshedTrip = refreshedTrips.find(trip => trip.id === currentTrip.id);
     if (refreshedTrip?.weatherData) {
@@ -2263,8 +2290,11 @@ function App() {
       console.log('Dashboard load: forecast data already available for', Object.keys(forecastData).length, 'trip(s).');
       return;
     }
+    // Ask once per set of trips, so an empty result (e.g. the forecast
+    // service is down) doesn't trigger another request in a loop.
+    if (dashboardForecastRequestedRef.current === trips.length) return;
+    dashboardForecastRequestedRef.current = trips.length;
     console.log('Dashboard load: requesting forecast data for dashboard view.');
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches dashboard forecasts once trips are loaded
     void refreshAllWeather(false);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshAllWeather is recreated every render; listing it would refetch in a loop
   }, [user, isInitialLoad, view, trips.length, forecastData]);
