@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { Trip } from './types';
 import './TripHeader.css';
@@ -31,6 +31,22 @@ export function TripTabsNav({
   const categories = currentTrip.categories;
   // Remember which packing list was open so the Packing tab returns to it.
   const [lastPackingTab, setLastPackingTab] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+
+  // Publish the nav's height so content below can pin itself just under it
+  useLayoutEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const root = document.documentElement;
+    const update = () => root.style.setProperty('--trip-nav-height', `${nav.offsetHeight}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(nav);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--trip-nav-height');
+    };
+  }, []);
 
   const isPackingTab = (tab: string) =>
     (tab === 'not-packed' && !isTemplate) || categories.some(cat => cat.id === tab);
@@ -71,7 +87,7 @@ export function TripTabsNav({
   );
 
   return (
-    <nav className="trip-nav" aria-label="Trip sections">
+    <nav ref={navRef} className="trip-nav" aria-label="Trip sections">
       <div className="trip-nav-sections">
         {sections.map(sectionButton)}
         <button
