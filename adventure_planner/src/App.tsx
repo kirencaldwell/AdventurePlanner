@@ -13,6 +13,10 @@ import { PackingListTab } from './PackingListTab';
 import { PrintAllTabs } from './PrintAllTabs';
 import { ShareModal } from './ShareModal';
 import { TemplatesView } from './TemplatesView';
+import { ChecklistsView } from './ChecklistsView';
+import { TripChecklistsTab } from './TripChecklistsTab';
+import { useChecklists } from './useChecklists';
+import { copyTripChecklists } from './checklists';
 import { TripDashboard } from './TripDashboard';
 import { TripHeader } from './TripHeader';
 import { TripTab } from './TripTab';
@@ -23,7 +27,7 @@ import { DEFAULT_STATUSES, INITIAL_CATEGORIES, SAMPLE_GEAR_CLOSET_ITEMS } from '
 import { alertDialog, confirmDialog, promptDialog } from './dialogs';
 import { getSpeechRecognition, type SpeechRecognitionLike } from './speech';
 import { supabase } from './supabaseClient';
-import type { AppView } from './tripUtils';
+import { SIMPLE_VIEWS, type AppView } from './tripUtils';
 import { STORAGE_KEYS, calcPersonPackingStats, calculateTripStats, clearTripParamsFromUrl, createDefaultTripDashboardFilters, formatDiscussionString, formatWeight, generateId, getCurrentUsername, getStoredViewState, getTripIdFromUrl, getTripUrl, normalizeTripCategories, normalizeVoiceItemName, parseDiscussionString, parseStravaEmbeds, parseTripNumber, parseVoicePackingUpdate, updateAutomaticDifficultyTag } from './tripUtils';
 import type { GearClosetItem, Item, NewItemOptions, StatusId, Trip, TripActivity, TripDay } from './types';
 import type { StartingDayForecast, WeatherRow } from './weatherUtils';
@@ -42,6 +46,18 @@ function App() {
   // the Claude connector) aren't overwritten by this tab's stale copy.
   const lastSavedTripsRef = useRef<Map<string, Trip>>(new Map());
   const [gearCloset, setGearCloset] = useState<GearClosetItem[]>([]);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const showToast = (message: string, duration = 6000) => {
+    setToastMessage(message);
+    setTimeout(() => setToastMessage(null), duration);
+  };
+  const checklistsState = useChecklists(user?.id, showToast);
+  const [selectedChecklistId, setSelectedChecklistId] = useState<string | null>(null);
+  // The trip the Checklists page was opened from, offered as a way back.
+  const [checklistReturnTripId, setChecklistReturnTripId] = useState<string | null>(null);
+  // New trips (copies, trips from templates) whose source trip's checklists
+  // get linked once the new trip has been saved: new trip id -> source trip id.
+  const pendingChecklistCopiesRef = useRef<Map<string, string>>(new Map());
 
   const [initialTargetTripId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -123,7 +139,6 @@ function App() {
   const [mapPickerDayId, setMapPickerDayId] = useState<string | null>(null);
   const [editingDayId, setEditingDayId] = useState<string | null>(null);
   const [accessDeniedTrip, setAccessDeniedTrip] = useState<{ id: string } | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedTripLink, setCopiedTripLink] = useState(false);
   // Signed-out visitor editing a trip that has link sharing on.
   const [guestTripStatus, setGuestTripStatus] = useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
@@ -169,12 +184,7 @@ function App() {
         url.searchParams.delete('tripId');
         url.searchParams.delete('join');
         url.searchParams.delete('view');
-      } else if (view === 'gear-closet') {
-        url.searchParams.set('view', 'gear-closet');
-        url.searchParams.delete('trip');
-        url.searchParams.delete('tripId');
-        url.searchParams.delete('join');
-      } else if (view === 'templates' || view === 'settings') {
+      } else if (SIMPLE_VIEWS.includes(view)) {
         url.searchParams.set('view', view);
         url.searchParams.delete('trip');
         url.searchParams.delete('tripId');
@@ -228,7 +238,7 @@ function App() {
       }
 
       const params = new URLSearchParams(window.location.search);
-      if (params.get('view') === 'gear-closet' || params.get('view') === 'templates' || params.get('view') === 'settings') {
+      if (SIMPLE_VIEWS.includes(params.get('view') as AppView)) {
         setView(params.get('view') as AppView);
         setCurrentTripId(null);
       } else {
@@ -311,9 +321,7 @@ function App() {
       } else {
         const restoredState = getStoredViewState();
         const shouldRestoreView = Boolean(restoredState && (
-          restoredState.view === 'templates'
-          || restoredState.view === 'gear-closet'
-          || restoredState.view === 'settings'
+          SIMPLE_VIEWS.includes(restoredState.view)
           || (restoredState.view === 'trip-detail' && restoredState.currentTripId)
         ));
         if (!shouldRestoreView) {
@@ -625,6 +633,12 @@ function App() {
           setTimeout(() => setToastMessage(null), 6000);
         } else {
           console.log('Trips saved successfully');
+          changedTrips.forEach(t => {
+            const sourceTripId = pendingChecklistCopiesRef.current.get(t.id);
+            if (!sourceTripId) return;
+            pendingChecklistCopiesRef.current.delete(t.id);
+            void copyTripChecklists(sourceTripId, t.id);
+          });
         }
       }).catch(error => {
         console.error('Failed to save trips to Supabase:', error);
@@ -1866,6 +1880,7 @@ function App() {
     }))?.trim();
     if (!templateName) return;
     const template = createTripCopy(currentTrip, templateName, true);
+    pendingChecklistCopiesRef.current.set(template.id, currentTrip.id);
     setTrips(previousTrips => [...previousTrips, template]);
     setToastMessage(`Saved “${templateName}” to Templates.`);
     setTimeout(() => setToastMessage(null), 2500);
@@ -1873,6 +1888,7 @@ function App() {
 
   const useTemplate = (template: Trip) => {
     const newTrip = createTripCopy(template, template.name, false);
+    pendingChecklistCopiesRef.current.set(newTrip.id, template.id);
     setTrips(prev => [...prev, newTrip]);
     setCurrentTripId(newTrip.id);
     setView('trip-detail');
@@ -1900,6 +1916,7 @@ function App() {
   const copyTrip = () => {
     if (!currentTrip) return;
     const newTrip = createTripCopy(currentTrip, `${currentTrip.name} (Copy)`, false, false);
+    pendingChecklistCopiesRef.current.set(newTrip.id, currentTrip.id);
     setTrips(prev => [...prev, newTrip]);
     setCurrentTripId(newTrip.id);
     setView('trip-detail');
@@ -2298,6 +2315,21 @@ function App() {
     setView('templates');
   };
 
+  const openChecklists = (checklistId: string | null = null, fromTripId: string | null = null) => {
+    setAccessDeniedTrip(null);
+    setSelectedChecklistId(checklistId);
+    setChecklistReturnTripId(fromTripId);
+    setCurrentTripId(null);
+    setView('checklists');
+  };
+
+  const openTripFromChecklists = (tripId: string) => {
+    setAccessDeniedTrip(null);
+    setCurrentTripId(tripId);
+    setView('trip-detail');
+    setActiveTab('checklists');
+  };
+
   const globalNav = !user ? (
     <nav className="guest-nav" aria-label="Shared trip">
       <span className="guest-nav-brand">🏔️ AdventurePlanner</span>
@@ -2312,6 +2344,7 @@ function App() {
       onOpenDashboard={navigateToDashboard}
       onOpenGearCloset={openGearCloset}
       onOpenTemplates={openTemplates}
+      onOpenChecklists={() => openChecklists()}
       onOpenSettings={openSettings}
       onSignOut={() => supabase.auth.signOut()}
     />
@@ -2327,6 +2360,27 @@ function App() {
           onUseTemplate={useTemplate}
           onEditTemplate={editTemplate}
           onDeleteTemplate={deleteTemplate}
+        />
+        {toastMessage && <div className="app-toast" role="status">{toastMessage}</div>}
+      </>
+    );
+  }
+
+  if (user && view === 'checklists') {
+    return (
+      <>
+        {globalNav}
+        <ChecklistsView
+          checklists={checklistsState.checklists}
+          status={checklistsState.status}
+          selectedId={selectedChecklistId}
+          onSelect={setSelectedChecklistId}
+          createChecklist={checklistsState.createChecklist}
+          updateChecklist={checklistsState.updateChecklist}
+          removeChecklist={checklistsState.removeChecklist}
+          trips={trips}
+          onOpenTrip={openTripFromChecklists}
+          returnTrip={trips.find(trip => trip.id === checklistReturnTripId) ?? null}
         />
         {toastMessage && <div className="app-toast" role="status">{toastMessage}</div>}
       </>
@@ -2601,6 +2655,7 @@ function App() {
         addCategory={addCategory}
         notPackedCount={notPackedItems.length}
         showDebrief={!isGuest}
+        showChecklists={Boolean(user)}
       />
 
       <main className="content">
@@ -2617,6 +2672,16 @@ function App() {
             deleteDiscussion={deleteDiscussion}
             updateDiscussion={updateDiscussion}
             removeStravaEmbed={removeStravaEmbed}
+          />
+        ) : activeTab === 'checklists' && user ? (
+          <TripChecklistsTab
+            key={currentTrip.id}
+            trip={currentTrip}
+            userId={user.id}
+            myChecklists={checklistsState.checklists}
+            createChecklist={checklistsState.createChecklist}
+            onEditChecklist={(checklistId) => openChecklists(checklistId, currentTrip.id)}
+            showToast={showToast}
           />
         ) : activeTab === 'weather' ? (
           <WeatherTab

@@ -1,0 +1,543 @@
+/* Checklists page and the trip Checklists tab */
+
+.checklists-page {
+  max-width: 820px;
+}
+
+.checklists-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.checklists-header h1 {
+  margin: 0;
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+  color: #1c2421;
+}
+
+.checklists-header p {
+  max-width: 560px;
+  margin: 0.35rem 0 0;
+  color: #5b6660;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.checklists-header .new-trip-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+}
+
+.checklists-muted {
+  margin: 0.5rem 0 0;
+  color: #6b7280;
+  font-size: 0.9rem;
+}
+
+.checklists-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.checklists-back,
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2f7a52;
+  font-weight: 600;
+}
+
+.link-btn {
+  text-decoration: underline;
+}
+
+.trip-filter-empty .new-trip-btn {
+  margin-top: 0.5rem;
+  min-height: 44px;
+}
+
+/* List of checklists */
+.checklist-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist-card,
+.checklist-picker-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  width: 100%;
+  height: 100%;
+  padding: 1rem 1.1rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+  font: inherit;
+}
+
+.checklist-card:hover,
+.checklist-picker-list button:hover {
+  filter: none;
+  border-color: #9cc5ad;
+  background: #f7fbf8;
+}
+
+.checklist-card-name {
+  color: #1c2421;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.checklist-card-meta {
+  color: #5b6660;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.checklist-card-preview {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: #8a948e;
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
+/* Editor */
+.checklist-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1.5rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.checklist-editor-name,
+.checklist-editor-description {
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  margin-left: -0.5rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #1c2421;
+  font: inherit;
+}
+
+.checklist-editor-name {
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.checklist-editor-description {
+  resize: vertical;
+  color: #5b6660;
+  font-size: 0.95rem;
+}
+
+.checklist-editor-name:hover,
+.checklist-editor-description:hover,
+.checklist-edit-item input:hover {
+  border-color: #e3e6e1;
+}
+
+.checklist-edit-items {
+  display: flex;
+  flex-direction: column;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist-edit-item,
+.checklist-add-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 46px;
+  border-bottom: 1px solid #f0f2ef;
+}
+
+.checklist-edit-item.dragging {
+  opacity: 0.5;
+}
+
+.checklist-edit-item input,
+.checklist-add-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #1c2421;
+  font: inherit;
+  font-size: 1rem;
+}
+
+.checklist-add-row input {
+  border-color: #e3e6e1;
+}
+
+.checklist-add-row {
+  border-bottom: 0;
+  padding-top: 0.5rem;
+}
+
+.checklist-add-row .new-trip-btn {
+  min-height: 40px;
+}
+
+.checklist-add-row .new-trip-btn:disabled,
+.trip-checklists-header .new-trip-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.checklist-drag-handle {
+  width: 18px;
+  color: #b4bcb7;
+  font-size: 0.8rem;
+  letter-spacing: -2px;
+  cursor: grab;
+  user-select: none;
+}
+
+.checklist-box {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #c9d0cb;
+  border-radius: 5px;
+}
+
+.checklist-box.add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 26px;
+  border-style: dashed;
+  color: #9aa39e;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.checklist-item-tools {
+  display: flex;
+  gap: 0.15rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.checklist-edit-item:hover .checklist-item-tools,
+.checklist-edit-item:focus-within .checklist-item-tools {
+  opacity: 1;
+}
+
+.checklist-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #5b6660;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.checklist-icon-btn:hover {
+  filter: none;
+  background: #eef1ec;
+  color: #1c2421;
+}
+
+.checklist-icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+  background: transparent;
+}
+
+.checklist-editor-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #eef1ec;
+}
+
+.checklist-editor-footer h2 {
+  margin: 0;
+  color: #1c2421;
+  font-size: 0.95rem;
+}
+
+.checklist-trip-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist-trip-links button {
+  padding: 0.3rem 0.75rem;
+  border: 1px solid #d6dbd6;
+  border-radius: 999px;
+  background: #fff;
+  color: #285c3d;
+  font-size: 0.85rem;
+}
+
+.checklist-delete-btn {
+  flex-shrink: 0;
+  border: 1px solid #f3c7c7;
+  background: #fff;
+  color: #b42318;
+}
+
+/* Trip tab */
+.trip-checklists {
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.trip-checklists-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.trip-checklists-header h2 {
+  margin: 0;
+  color: #1c2421;
+  font-size: 1.35rem;
+}
+
+.trip-checklists-header .new-trip-btn {
+  min-height: 40px;
+}
+
+.trip-checklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.trip-checklist {
+  padding: 1.1rem 1.25rem 0.75rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.trip-checklist.complete {
+  border-color: #b9dcc6;
+}
+
+.trip-checklist-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.trip-checklist-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.65rem;
+}
+
+.trip-checklist-title h3 {
+  margin: 0;
+  color: #1c2421;
+  font-size: 1.1rem;
+}
+
+.trip-checklist-count {
+  color: #5b6660;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.trip-checklist.complete .trip-checklist-count {
+  color: #2f7a52;
+}
+
+.trip-checklist-description {
+  margin: 0.3rem 0 0;
+  color: #5b6660;
+  font-size: 0.9rem;
+}
+
+.trip-checklist-progress {
+  height: 4px;
+  margin: 0.75rem 0 0.25rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #eef1ec;
+}
+
+.trip-checklist-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2f7a52;
+  transition: width 0.2s;
+}
+
+.trip-checklist-menu {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.trip-checklist-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 0.35rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.15);
+}
+
+.trip-checklist-menu-list button {
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-weight: 500;
+}
+
+.trip-checklist-menu-list button:hover {
+  filter: none;
+  background: #f3f5f2;
+}
+
+.trip-checklist-menu-list .danger-text {
+  color: #b42318;
+}
+
+.trip-checklist-items {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trip-checklist-items li + li {
+  border-top: 1px solid #f0f2ef;
+}
+
+.trip-checklist-items label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+  padding: 0.35rem 0;
+  color: #1c2421;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.trip-checklist-items input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: #2f7a52;
+  cursor: pointer;
+}
+
+.trip-checklist-items label.checked span {
+  color: #8a948e;
+  text-decoration: line-through;
+}
+
+/* Picker */
+.checklist-picker {
+  width: min(460px, 100%);
+  max-height: min(80vh, 640px);
+}
+
+.checklist-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.checklist-picker-list button {
+  padding: 0.8rem 1rem;
+}
+
+@media (max-width: 640px) {
+  .checklists-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .checklist-editor {
+    padding: 1rem;
+  }
+
+  .checklist-item-tools {
+    opacity: 1;
+    gap: 0;
+  }
+
+  .checklist-item-tools .checklist-icon-btn {
+    width: 26px;
+  }
+
+  .checklist-drag-handle {
+    display: none;
+  }
+
+  .checklist-box.add {
+    margin-left: 0;
+  }
+
+  .checklist-editor-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .trip-checklist {
+    padding: 1rem 1rem 0.5rem;
+  }
+}

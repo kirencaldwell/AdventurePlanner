@@ -76,3 +76,6 @@ export const BackpackIcon = ({ size }: IconProps) => (
 export const NotebookIcon = ({ size }: IconProps) => (
   <Icon size={size}><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M9 9h6M9 13h4" /></Icon>
 );
+export const ChecklistIcon = ({ size }: IconProps) => (
+  <Icon size={size}><path d="M4 6.5l1.5 1.5L8 5.5M4 12.5l1.5 1.5L8 11.5M4 18.5l1.5 1.5L8 17.5" /><path d="M11 7h9M11 13h9M11 19h9" /></Icon>
+);

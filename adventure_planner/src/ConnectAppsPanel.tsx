@@ -116,8 +116,9 @@ export function ConnectAppsPanel() {
         <div className="invite-link-section connect-apps-panel">
           <p>
             Give Claude (or any other app) access to your gear closet, your trips (including trips shared
-            with you), itineraries and packing lists. Without edits it can only read them. With edits it can
-            also add and change gear, trips, itinerary days and packing items, and set packing statuses.
+            with you), itineraries, packing lists and checklists. Without edits it can only read them. With edits it can
+            also add and change gear, trips, itinerary days, packing items and checklists, set packing statuses and
+            check off checklist items.
             It never sees or changes who a trip is shared with.
           </p>
 
@@ -170,7 +171,7 @@ export function ConnectAppsPanel() {
               disabled={loading}
             />
             <span>
-              Allow edits to gear, trips and packing lists. Applies to the key you create next; an existing
+              Allow edits to gear, trips, packing lists and checklists. Applies to the key you create next; an existing
               key keeps its access until you replace it.
             </span>
           </label>

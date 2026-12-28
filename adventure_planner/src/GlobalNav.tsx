@@ -7,6 +7,7 @@ interface GlobalNavProps {
   onOpenDashboard: () => void;
   onOpenGearCloset: () => void;
   onOpenTemplates: () => void;
+  onOpenChecklists: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
 }
@@ -18,6 +19,7 @@ export function GlobalNav({
   onOpenDashboard,
   onOpenGearCloset,
   onOpenTemplates,
+  onOpenChecklists,
   onOpenSettings,
   onSignOut,
 }: GlobalNavProps) {
@@ -33,21 +35,28 @@ export function GlobalNav({
           className={`nav-link-btn ${view === 'dashboard' && !isAccessDenied ? 'active' : ''}`}
           onClick={onOpenDashboard}
         >
-          🗺️ Trips
+          <span className="nav-link-emoji" aria-hidden="true">🗺️</span>Trips
         </button>
         <button
           type="button"
           className={`nav-link-btn ${view === 'gear-closet' ? 'active' : ''}`}
           onClick={onOpenGearCloset}
         >
-          📦 Gear Closet
+          <span className="nav-link-emoji" aria-hidden="true">📦</span>Gear Closet
         </button>
         <button
           type="button"
           className={`nav-link-btn ${view === 'templates' ? 'active' : ''}`}
           onClick={onOpenTemplates}
         >
-          📋 Templates
+          <span className="nav-link-emoji" aria-hidden="true">📋</span>Templates
+        </button>
+        <button
+          type="button"
+          className={`nav-link-btn ${view === 'checklists' ? 'active' : ''}`}
+          onClick={onOpenChecklists}
+        >
+          <span className="nav-link-emoji" aria-hidden="true">✅</span>Checklists
         </button>
       </div>
       <div className="nav-user-section">

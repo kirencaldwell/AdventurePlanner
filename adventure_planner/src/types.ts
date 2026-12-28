@@ -106,3 +106,24 @@ export interface Trip {
   sharedWith?: string[];
   lastModified: number;
 }
+
+export interface ChecklistItem {
+  id: string;
+  text: string;
+}
+
+// A reusable checklist from the Checklists page. Trips link to it and keep
+// their own check marks (TripChecklist).
+export interface Checklist {
+  id: string;
+  userId: string;
+  name: string;
+  description?: string;
+  items: ChecklistItem[];
+  lastModified: number;
+}
+
+export interface TripChecklist {
+  checklist: Checklist;
+  checkedItemIds: string[];
+}

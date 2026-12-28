@@ -15,6 +15,7 @@ export class ToolError extends Error {}
 export class ConflictError extends Error {}
 
 const READ_WRITE_MIGRATION = '20261226_add_mcp_read_write.sql';
+const CHECKLISTS_MIGRATION = '20261228_add_checklists.sql';
 
 function supabaseConfig() {
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)?.replace(/\/$/, '');
@@ -56,11 +57,12 @@ export async function rpc<T>(name: string, args: Record<string, unknown>): Promi
   if (message.startsWith('ap_not_found')) {
     throw new ToolError(`Not found or not yours: ${message.replace(/^ap_not_found:\s*/, '')}`);
   }
-  if (message.startsWith('ap_conflict')) throw new ConflictError('The trip changed while saving.');
+  if (message.startsWith('ap_conflict')) throw new ConflictError('The data changed while saving.');
   if (message.startsWith('ap_invalid')) throw new ToolError(message.replace(/^ap_invalid:\s*/, ''));
   if (code === 'PGRST202' || code === '42883') {
     console.error(`Supabase function ${name} is missing:`, raw);
-    throw new ConfigError(`This feature needs a database update. Run ${READ_WRITE_MIGRATION} in Supabase.`);
+    const migration = name.includes('checklist') ? CHECKLISTS_MIGRATION : READ_WRITE_MIGRATION;
+    throw new ConfigError(`This feature needs a database update. Run ${migration} in Supabase.`);
   }
   console.error(`Supabase ${name} failed:`, response.status, raw);
   throw new Error('Adventure Planner could not be reached. Try again shortly.');
@@ -210,4 +212,125 @@ export async function createTrip(accessKey: string, trip: Omit<StoredTrip, 'id' 
     p_token: accessKey,
     p_trip: tripPayload({ ...trip, id: '', isOwner: true, isTemplate: false, lastModified: null }),
   });
+}
+
+// ---------- checklists ----------
+
+export interface ChecklistItemData {
+  id: string;
+  text: string;
+}
+
+export interface StoredChecklist {
+  id: string;
+  name: string;
+  description: string;
+  items: ChecklistItemData[];
+  isOwner: boolean;
+  lastModified: number | null;
+  /** Trips it is linked to (mcp_list_checklists only). */
+  trips: { id: string; name: string; isTemplate: boolean }[];
+  /** Items checked on one trip (mcp_get_trip_checklists only). */
+  checkedItemIds: string[];
+}
+
+function toStoredChecklist(row: Record<string, unknown>): StoredChecklist {
+  return {
+    id: String(row.id),
+    name: String(row.name ?? ''),
+    description: typeof row.description === 'string' ? row.description : '',
+    items: asArray<Record<string, unknown>>(row.items)
+      .filter((item) => item && typeof item === 'object' && item.id !== undefined)
+      .map((item) => ({ id: String(item.id), text: typeof item.text === 'string' ? item.text : '' })),
+    isOwner: row.is_owner === true,
+    lastModified: row.last_modified === null || row.last_modified === undefined ? null : Number(row.last_modified),
+    trips: asArray<Record<string, unknown>>(row.trips).map((trip) => ({
+      id: String(trip.id),
+      name: String(trip.name ?? ''),
+      isTemplate: trip.is_template === true,
+    })),
+    checkedItemIds: asArray<unknown>(row.checked_item_ids).map(String),
+  };
+}
+
+export async function listChecklists(accessKey: string): Promise<StoredChecklist[]> {
+  const rows = await rpc<Record<string, unknown>[]>('mcp_list_checklists', { p_token: accessKey });
+  return (rows ?? []).map(toStoredChecklist);
+}
+
+export async function getChecklist(accessKey: string, checklistId: string): Promise<StoredChecklist> {
+  const found = (await listChecklists(accessKey)).find((checklist) => checklist.id === checklistId);
+  if (!found) throw new ToolError(`Not found or not yours: checklist ${checklistId}`);
+  return found;
+}
+
+export async function createChecklist(
+  accessKey: string,
+  checklist: Pick<StoredChecklist, 'name' | 'description' | 'items'>,
+): Promise<StoredChecklist> {
+  return toStoredChecklist(await rpc<Record<string, unknown>>('mcp_save_checklist', {
+    p_token: accessKey,
+    p_checklist: { name: checklist.name, description: checklist.description, items: checklist.items },
+    p_expected_last_modified: null,
+  }));
+}
+
+/**
+ * Loads a checklist, applies `change`, and saves it only if nobody else saved
+ * it in between (otherwise reloads and tries again).
+ */
+export async function updateChecklist<R>(
+  accessKey: string,
+  checklistId: string,
+  change: (checklist: StoredChecklist) => R,
+): Promise<{ checklist: StoredChecklist; result: R }> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const checklist = await getChecklist(accessKey, checklistId);
+    const result = change(checklist);
+    try {
+      const saved = toStoredChecklist(await rpc<Record<string, unknown>>('mcp_save_checklist', {
+        p_token: accessKey,
+        p_checklist: { id: checklist.id, name: checklist.name, description: checklist.description, items: checklist.items },
+        p_expected_last_modified: checklist.lastModified,
+      }));
+      return { checklist: { ...saved, trips: checklist.trips }, result };
+    } catch (error) {
+      if (!(error instanceof ConflictError)) throw error;
+    }
+  }
+  throw new ToolError('The checklist kept changing while saving (it is probably being edited in the app). Try again in a moment.');
+}
+
+export async function deleteChecklist(accessKey: string, checklistId: string): Promise<string> {
+  return rpc<string>('mcp_delete_checklist', { p_token: accessKey, p_checklist_id: checklistId });
+}
+
+export async function getTripChecklists(accessKey: string, tripId: string): Promise<StoredChecklist[]> {
+  const rows = await rpc<Record<string, unknown>[]>('mcp_get_trip_checklists', { p_token: accessKey, p_trip_id: tripId });
+  return (rows ?? []).map(toStoredChecklist);
+}
+
+export async function setTripChecklistLink(accessKey: string, tripId: string, checklistId: string, linked: boolean): Promise<boolean> {
+  return (await rpc<boolean>('mcp_link_trip_checklist', {
+    p_token: accessKey,
+    p_trip_id: tripId,
+    p_checklist_id: checklistId,
+    p_link: linked,
+  })) === true;
+}
+
+export async function setTripChecklistItems(
+  accessKey: string,
+  tripId: string,
+  checklistId: string,
+  itemIds: string[],
+  checked: boolean,
+): Promise<string[]> {
+  return asArray<unknown>(await rpc<unknown>('mcp_set_trip_checklist_items', {
+    p_token: accessKey,
+    p_trip_id: tripId,
+    p_checklist_id: checklistId,
+    p_item_ids: itemIds,
+    p_checked: checked,
+  })).map(String);
 }
