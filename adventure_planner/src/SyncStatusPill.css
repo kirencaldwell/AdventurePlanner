@@ -32,10 +32,6 @@
   animation: syncPulse 1s ease-in-out infinite alternate;
 }
 
-.sync-status-pill.synced .sync-status-dot {
-  background: #22c55e;
-}
-
 @keyframes syncPulse {
   from { opacity: 0.4; }
   to { opacity: 1; }
