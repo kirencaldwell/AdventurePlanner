@@ -89,7 +89,8 @@ button.danger {
   margin: 0 auto;
   width: 100%;
   box-sizing: border-box;
-  overflow-x: hidden;
+  /* clip, not hidden: hidden makes this a scroll box, which stops sticky rows inside it from pinning */
+  overflow-x: clip;
 }
 
 .matrix-wrapper {

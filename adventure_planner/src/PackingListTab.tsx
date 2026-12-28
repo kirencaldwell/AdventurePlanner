@@ -94,6 +94,8 @@ export function PackingListTab({
   const [showSkipped, setShowSkipped] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const [switcherStuck, setSwitcherStuck] = useState(false);
 
   // Default to the signed-in user's own list, then the first packer
   const person: Person | undefined =
@@ -118,6 +120,27 @@ export function PackingListTab({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
+
+  // Shade the person row once it is pinned under the trip tabs
+  const pinSwitcher = people.length > 1;
+  useEffect(() => {
+    const el = switcherRef.current;
+    if (!pinSwitcher || !el) {
+      setSwitcherStuck(false);
+      return;
+    }
+    const check = () => {
+      const pinnedTop = parseFloat(getComputedStyle(el).top) || 0;
+      setSwitcherStuck(el.getBoundingClientRect().top <= pinnedTop + 1 && window.scrollY > 0);
+    };
+    check();
+    window.addEventListener('scroll', check, { passive: true });
+    window.addEventListener('resize', check);
+    return () => {
+      window.removeEventListener('scroll', check);
+      window.removeEventListener('resize', check);
+    };
+  }, [pinSwitcher]);
 
   const personStats = person
     ? calcPersonPackingStats(currentTrip, activeCategory.id, gearCloset).find(s => s.personId === person.id)
@@ -272,36 +295,43 @@ export function PackingListTab({
               )}
             </div>
           </div>
-
-          {people.length > 1 && (
-            <div className="pk-people" role="tablist" aria-label="Whose list">
-              {people.map(p => {
-                const stats = allStats.find(s => s.personId === p.id);
-                const isActive = p.id === person?.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className={`pk-person ${isActive ? 'active' : ''}`}
-                    onClick={() => setChosenPersonId(p.id)}
-                  >
-                    <span className="pk-avatar" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || '?'}</span>
-                    <span>{p.name}</span>
-                    {stats && <span className="pk-person-count">{stats.packedCount}/{stats.totalCount}</span>}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {person && personStats && personStats.totalCount > 0 && (
-            <div className="pk-progress" aria-hidden="true">
-              <span style={{ width: `${personStats.packedPercent}%` }} />
-            </div>
-          )}
         </header>
+
+        {(pinSwitcher || (person && personStats && personStats.totalCount > 0)) && (
+          <div
+            ref={switcherRef}
+            className={`pk-switcher${pinSwitcher ? ' pinned' : ''}${switcherStuck ? ' stuck' : ''}`}
+          >
+            {people.length > 1 && (
+              <div className="pk-people" role="tablist" aria-label="Whose list">
+                {people.map(p => {
+                  const stats = allStats.find(s => s.personId === p.id);
+                  const isActive = p.id === person?.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`pk-person ${isActive ? 'active' : ''}`}
+                      onClick={() => setChosenPersonId(p.id)}
+                    >
+                      <span className="pk-avatar" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || '?'}</span>
+                      <span>{p.name}</span>
+                      {stats && <span className="pk-person-count">{stats.packedCount}/{stats.totalCount}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {person && personStats && personStats.totalCount > 0 && (
+              <div className="pk-progress" aria-hidden="true">
+                <span style={{ width: `${personStats.packedPercent}%` }} />
+              </div>
+            )}
+          </div>
+        )}
 
         {bringing.length > 0 ? (
           <ul className="pk-list">{bringing.map(renderRow)}</ul>

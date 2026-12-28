@@ -127,7 +127,28 @@
   cursor: not-allowed;
 }
 
-/* Person switcher */
+/* Person switcher and progress; with several packers it pins under the trip tabs while scrolling */
+.pk-switcher {
+  display: grid;
+  gap: 0.9rem;
+  padding: 0.15rem 1.25rem 0.75rem;
+}
+
+.pk-switcher.pinned {
+  position: sticky;
+  top: calc(var(--global-nav-height, 52px) + var(--trip-nav-height, 0px));
+  z-index: 20;
+  background: var(--white);
+  transition: box-shadow 0.15s ease;
+}
+
+.pk-switcher.pinned.stuck {
+  padding-top: 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--pk-muted-line);
+  box-shadow: 0 6px 12px -8px rgba(15, 23, 42, 0.18);
+}
+
 .pk-people {
   display: flex;
   gap: 0.4rem;
@@ -756,6 +777,15 @@
 @media (max-width: 600px) {
   .pk-head {
     padding: 1rem 1rem 0.5rem;
+  }
+
+  .pk-switcher {
+    padding: 0.4rem 1rem 0.5rem;
+  }
+
+  .pk-switcher.pinned.stuck {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
   }
 
   .pk-list {
