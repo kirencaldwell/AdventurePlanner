@@ -176,8 +176,28 @@ function ChecklistEditor({
   const [newItemText, setNewItemText] = useState('');
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
-  const itemRefs = useRef(new Map<string, HTMLInputElement>());
+  const itemRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const newItemRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+
+  // Long items wrap onto more lines instead of being cut off.
+  const autoSize = (element: HTMLTextAreaElement) => {
+    element.style.height = 'auto';
+    element.style.height = `${element.scrollHeight}px`;
+  };
+  // Re-fit when the width changes (rotating a phone, resizing a window).
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === 'undefined') return;
+    let width = list.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (list.clientWidth === width) return;
+      width = list.clientWidth;
+      itemRefs.current.forEach(autoSize);
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!focusItemId) return;
@@ -208,7 +228,21 @@ function ChecklistEditor({
     return next;
   });
 
-  const handleItemKeyDown = (event: KeyboardEvent<HTMLInputElement>, item: ChecklistItem, index: number) => {
+  // While dragging, move the item to the row under the finger or pointer.
+  const dragToPointer = (id: string, clientY: number) => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLLIElement>('.checklist-edit-item') ?? [])];
+    const from = rows.findIndex(row => row.dataset.itemId === id);
+    if (from < 0) return;
+    let to = rows.findIndex(row => {
+      const box = row.getBoundingClientRect();
+      return clientY < box.top + box.height / 2;
+    });
+    if (to < 0) to = rows.length;
+    if (to > from) to -= 1;
+    if (to !== from) moveItem(id, to - from);
+  };
+
+  const handleItemKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>, item: ChecklistItem, index: number) => {
     if (event.key === 'Enter') {
       event.preventDefault();
       const id = generateId();
@@ -241,57 +275,87 @@ function ChecklistEditor({
         onChange={event => onChange(current => ({ ...current, name: event.target.value }))}
       />
       <textarea
+        ref={element => { if (element) autoSize(element); }}
         className="checklist-editor-description"
         aria-label="Description"
-        rows={2}
+        rows={1}
         value={checklist.description ?? ''}
         placeholder="Add a description (optional)"
-        onChange={event => onChange(current => ({ ...current, description: event.target.value }))}
+        onChange={event => {
+          autoSize(event.target);
+          onChange(current => ({ ...current, description: event.target.value }));
+        }}
       />
 
-      <ol className="checklist-edit-items">
+      <ol
+        className={`checklist-edit-items ${draggedId ? 'is-dragging' : ''}`}
+        ref={listRef}
+        onPointerMove={event => { if (draggedId) dragToPointer(draggedId, event.clientY); }}
+        onPointerUp={() => setDraggedId(null)}
+        onPointerCancel={() => setDraggedId(null)}
+        onLostPointerCapture={() => setDraggedId(null)}
+      >
         {checklist.items.map((item, index) => (
           <li
             key={item.id}
+            data-item-id={item.id}
             className={`checklist-edit-item ${draggedId === item.id ? 'dragging' : ''}`}
-            onDragOver={event => {
-              if (!draggedId || draggedId === item.id) return;
-              event.preventDefault();
-              const from = checklist.items.findIndex(entry => entry.id === draggedId);
-              moveItem(draggedId, index - from);
-            }}
           >
-            <span
+            <button
+              type="button"
               className="checklist-drag-handle"
-              draggable
-              onDragStart={event => {
-                event.dataTransfer.effectAllowed = 'move';
+              aria-label={`Reorder “${item.text || 'item'}”. Drag, or use the up and down arrow keys.`}
+              title="Drag to reorder"
+              onPointerDown={event => {
+                event.preventDefault();
+                // Captured on the list, which stays put while rows move.
+                listRef.current?.setPointerCapture(event.pointerId);
                 setDraggedId(item.id);
               }}
-              onDragEnd={() => setDraggedId(null)}
-              title="Drag to reorder"
-              aria-hidden="true"
-            >⋮⋮</span>
-            <span className="checklist-box" aria-hidden="true" />
-            <input
-              ref={element => {
-                if (element) itemRefs.current.set(item.id, element);
-                else itemRefs.current.delete(item.id);
+              onKeyDown={event => {
+                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                event.preventDefault();
+                moveItem(item.id, event.key === 'ArrowUp' ? -1 : 1);
               }}
+            >
+              <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true">
+                {[3, 8, 13].map(y => (
+                  <g key={y}><circle cx="2.5" cy={y} r="1.4" /><circle cx="7.5" cy={y} r="1.4" /></g>
+                ))}
+              </svg>
+            </button>
+            <textarea
+              ref={element => {
+                if (element) {
+                  itemRefs.current.set(item.id, element);
+                  autoSize(element);
+                } else {
+                  itemRefs.current.delete(item.id);
+                }
+              }}
+              rows={1}
               value={item.text}
               aria-label={`Item ${index + 1}`}
               placeholder="Item"
+              enterKeyHint="next"
               onChange={event => {
-                const text = event.target.value;
+                autoSize(event.target);
+                const text = event.target.value.replace(/\n/g, ' ');
                 setItems(items => items.map(entry => entry.id === item.id ? { ...entry, text } : entry));
               }}
               onKeyDown={event => handleItemKeyDown(event, item, index)}
             />
-            <span className="checklist-item-tools">
-              <button type="button" className="checklist-icon-btn" aria-label={`Move “${item.text || 'item'}” up`} disabled={index === 0} onClick={() => moveItem(item.id, -1)}>↑</button>
-              <button type="button" className="checklist-icon-btn" aria-label={`Move “${item.text || 'item'}” down`} disabled={index === checklist.items.length - 1} onClick={() => moveItem(item.id, 1)}>↓</button>
-              <button type="button" className="checklist-icon-btn" aria-label={`Remove “${item.text || 'item'}”`} onClick={() => setItems(items => items.filter(entry => entry.id !== item.id))}>×</button>
-            </span>
+            <button
+              type="button"
+              className="checklist-icon-btn checklist-remove-btn"
+              aria-label={`Remove “${item.text || 'item'}”`}
+              title="Remove"
+              onClick={() => setItems(items => items.filter(entry => entry.id !== item.id))}
+            >
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
           </li>
         ))}
       </ol>
@@ -303,12 +367,12 @@ function ChecklistEditor({
           addItem();
         }}
       >
-        <span className="checklist-box add" aria-hidden="true">+</span>
         <input
           ref={newItemRef}
           value={newItemText}
           placeholder="Add an item"
           aria-label="New item"
+          enterKeyHint="done"
           onChange={event => setNewItemText(event.target.value)}
         />
         <button type="submit" className="new-trip-btn" disabled={!newItemText.trim()}>Add</button>

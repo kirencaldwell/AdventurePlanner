@@ -97,7 +97,13 @@ function App() {
     setTimeout(() => setToastMessage(null), duration);
   };
   const checklistsState = useChecklists(user?.id, showToast);
-  const [selectedChecklistId, setSelectedChecklistId] = useState<string | null>(null);
+  // The open checklist on the Checklists page. Kept in the URL and browser
+  // history, so the back button returns to the list.
+  const [selectedChecklistId, setSelectedChecklistId] = useState<string | null>(() =>
+    typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('checklist'));
+  // True while the open checklist was opened from the list (so the list is
+  // the previous history entry).
+  const checklistOpenedFromListRef = useRef(false);
   // The trip the Checklists page was opened from, offered as a way back.
   const [checklistReturnTripId, setChecklistReturnTripId] = useState<string | null>(null);
   // New trips (copies, trips from templates) whose source trip's checklists
@@ -250,8 +256,11 @@ function App() {
         url.searchParams.delete('tripId');
         url.searchParams.delete('join');
         url.searchParams.delete('view');
+        url.searchParams.delete('checklist');
       } else if (SIMPLE_VIEWS.includes(view)) {
         url.searchParams.set('view', view);
+        if (view === 'checklists' && selectedChecklistId) url.searchParams.set('checklist', selectedChecklistId);
+        else url.searchParams.delete('checklist');
         url.searchParams.delete('trip');
         url.searchParams.delete('tripId');
         url.searchParams.delete('join');
@@ -260,6 +269,7 @@ function App() {
         url.searchParams.delete('tripId');
         url.searchParams.delete('join');
         url.searchParams.delete('view');
+        url.searchParams.delete('checklist');
       }
 
       if (url.pathname.startsWith('/trip/')) {
@@ -272,14 +282,14 @@ function App() {
       if (isHandlingPopState.current) {
         isHandlingPopState.current = false;
       } else if (currentFull !== targetUrl) {
-        const state = { view, currentTripId, activeTab };
+        const state = { view, currentTripId, activeTab, checklistId: selectedChecklistId };
         window.history.pushState(state, document.title, targetUrl);
       }
     } catch {
       // Ignore storage errors so the app can keep working.
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- isInitialLoad is read only as a guard; re-running on it would push a duplicate history entry
-  }, [view, currentTripId, activeTab, historyInitialized]);
+  }, [view, currentTripId, activeTab, historyInitialized, selectedChecklistId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -289,7 +299,8 @@ function App() {
       setAccessDeniedTrip(null);
 
       if (event.state) {
-        const nextState = event.state as { view: AppView; currentTripId: string | null; activeTab: string };
+        const nextState = event.state as { view: AppView; currentTripId: string | null; activeTab: string; checklistId?: string | null };
+        setSelectedChecklistId(nextState.checklistId ?? null);
         setView(nextState.view);
         setCurrentTripId(nextState.currentTripId);
         setActiveTab(nextState.activeTab || 'trip');
@@ -304,6 +315,7 @@ function App() {
       }
 
       const params = new URLSearchParams(window.location.search);
+      setSelectedChecklistId(params.get('checklist'));
       if (SIMPLE_VIEWS.includes(params.get('view') as AppView)) {
         setView(params.get('view') as AppView);
         setCurrentTripId(null);
@@ -327,7 +339,8 @@ function App() {
     const initialState = {
       view: initialTripId ? 'trip-detail' : view,
       currentTripId: initialTripId,
-      activeTab
+      activeTab,
+      checklistId: selectedChecklistId,
     };
     window.history.replaceState(initialState, document.title, `${initialUrl.pathname}${initialUrl.search}${initialUrl.hash}`);
     window.addEventListener('popstate', handlePopState);
@@ -2632,6 +2645,7 @@ function App() {
 
   const openChecklists = (checklistId: string | null = null, fromTripId: string | null = null) => {
     setAccessDeniedTrip(null);
+    checklistOpenedFromListRef.current = false;
     setSelectedChecklistId(checklistId);
     setChecklistReturnTripId(fromTripId);
     setCurrentTripId(null);
@@ -2689,7 +2703,17 @@ function App() {
           checklists={checklistsState.checklists}
           status={checklistsState.status}
           selectedId={selectedChecklistId}
-          onSelect={setSelectedChecklistId}
+          onSelect={(id) => {
+            // "All checklists" after opening one from the list goes back in
+            // history, so the phone's back button doesn't reopen it.
+            if (id === null && checklistOpenedFromListRef.current && window.history.state?.checklistId) {
+              checklistOpenedFromListRef.current = false;
+              window.history.back();
+              return;
+            }
+            checklistOpenedFromListRef.current = id !== null && selectedChecklistId === null;
+            setSelectedChecklistId(id);
+          }}
           createChecklist={checklistsState.createChecklist}
           updateChecklist={checklistsState.updateChecklist}
           removeChecklist={checklistsState.removeChecklist}
