@@ -9,15 +9,25 @@ import { randomUUID } from 'node:crypto';
 import type { Category, Item, Person, TripActivity, TripDay } from './src/types.js';
 import { DEFAULT_STATUSES, INITIAL_CATEGORIES } from './src/constants.js';
 import {
+  ConfigError,
   ToolError,
+  createChecklist,
   createTrip,
+  deleteChecklist,
   deleteGearItems,
   fetchGearCloset,
   getTrip,
+  getTripChecklists,
+  listChecklists,
   listTrips,
   saveGearItems,
+  setTripChecklistItems,
+  setTripChecklistLink,
+  updateChecklist,
   updateTrip,
+  type ChecklistItemData,
   type GearItem,
+  type StoredChecklist,
   type StoredTrip,
 } from './mcpApi.js';
 
@@ -586,6 +596,48 @@ function copyPackingList(source: StoredTrip): Category[] {
 
 // ---------- tool definitions ----------
 
+// ---------- checklists ----------
+
+const MAX_CHECKLIST_ITEMS = 500;
+
+function presentChecklistSummary(checklist: StoredChecklist, onTrip: boolean) {
+  const checked = new Set(checklist.checkedItemIds);
+  return {
+    id: checklist.id,
+    name: checklist.name,
+    ...(checklist.description ? { description: checklist.description } : {}),
+    items: checklist.items.length,
+    ...(onTrip
+      ? { checked: checklist.items.filter((item) => checked.has(item.id)).length, is_yours: checklist.isOwner }
+      : { linked_trips: checklist.trips.map((trip) => ({ id: trip.id, name: trip.name, ...(trip.isTemplate ? { template: true } : {}) })) }),
+  };
+}
+
+function presentChecklist(checklist: StoredChecklist) {
+  return {
+    ...presentChecklistSummary(checklist, false),
+    item_list: checklist.items.map((item) => ({ id: item.id, text: item.text })),
+  };
+}
+
+function presentTripChecklist(checklist: StoredChecklist) {
+  const checked = new Set(checklist.checkedItemIds);
+  return {
+    ...presentChecklistSummary(checklist, true),
+    item_list: checklist.items.map((item) => ({ id: item.id, text: item.text, checked: checked.has(item.id) })),
+  };
+}
+
+function itemTexts(args: Args, key: string): ChecklistItemData[] {
+  return (textList(args, key, MAX_CHECKLIST_ITEMS, 1000) ?? []).map((text) => ({ id: randomUUID(), text }));
+}
+
+function findChecklistItem(checklist: StoredChecklist, itemId: unknown): ChecklistItemData {
+  const item = checklist.items.find((entry) => entry.id === itemId);
+  if (!item) throw new ToolError(`No item "${String(itemId)}" in checklist "${checklist.name}". Use get_checklist for item ids.`);
+  return item;
+}
+
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 const DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
@@ -894,6 +946,103 @@ export const TOOLS: ToolDefinition[] = [
     annotations: DELETE,
     writes: true,
   }),
+
+  // checklists
+  tool({
+    name: 'list_checklists',
+    title: 'List checklists',
+    description: 'List your reusable checklists (e.g. "Before leaving home", "Trailhead"), with item counts and the trips each is linked to. Trips link to checklists and keep their own check marks; see get_trip_checklists.',
+    inputSchema: object({
+      query: { type: 'string', description: 'Words to match in the name, description or items.' },
+      include_items: { type: 'boolean', description: 'Include every item. Defaults to false.' },
+    }),
+    annotations: READ_ONLY,
+    writes: false,
+  }),
+  tool({
+    name: 'get_checklist',
+    title: 'Get checklist',
+    description: 'Full items of one or more of your checklists by id (from list_checklists).',
+    inputSchema: object({ ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 50 } }, ['ids']),
+    annotations: READ_ONLY,
+    writes: false,
+  }),
+  tool({
+    name: 'get_trip_checklists',
+    title: 'Get trip checklists',
+    description: 'The checklists linked to a trip, with which items are checked on that trip.',
+    inputSchema: object({ trip_id: tripId }, ['trip_id']),
+    annotations: READ_ONLY,
+    writes: false,
+  }),
+  tool({
+    name: 'create_checklist',
+    title: 'Create checklist',
+    description: 'Create a reusable checklist. Check list_checklists first to avoid duplicates. Optionally link it to trips right away.',
+    inputSchema: object({
+      name: { type: 'string' },
+      description: { type: 'string' },
+      items: { type: 'array', items: { type: 'string' }, maxItems: 500, description: 'Item texts, in order.' },
+      link_to_trips: { type: 'array', items: { type: 'string' }, maxItems: 50, description: 'Trip ids to link the new checklist to.' },
+    }, ['name']),
+    annotations: WRITE,
+    writes: true,
+  }),
+  tool({
+    name: 'update_checklist',
+    title: 'Edit checklist',
+    description: 'Change one of your checklists: rename it, change its description, add, edit, remove or reorder items. Changes show on every trip it is linked to. Check marks on trips are kept for items that stay.',
+    inputSchema: object({
+      checklist_id: { type: 'string' },
+      name: { type: 'string' },
+      description: { type: 'string', description: '"" to clear.' },
+      add_items: { type: 'array', items: { type: 'string' }, maxItems: 500, description: 'New item texts.' },
+      add_after_item_id: { type: 'string', description: 'Insert the new items after this item. Defaults to the end.' },
+      edit_items: { type: 'array', items: object({ item_id: { type: 'string' }, text: { type: 'string' } }, ['item_id', 'text']) },
+      remove_item_ids: { type: 'array', items: { type: 'string' } },
+      item_order: { type: 'array', items: { type: 'string' }, description: 'Item ids in the new order. Items left out keep their order after the listed ones.' },
+    }, ['checklist_id']),
+    annotations: { ...WRITE, idempotentHint: false },
+    writes: true,
+  }),
+  tool({
+    name: 'delete_checklist',
+    title: 'Delete checklist',
+    description: 'Permanently delete one of your checklists. It is removed from every trip it is linked to, with their check marks. Confirm with the user first.',
+    inputSchema: object({ checklist_id: { type: 'string' } }, ['checklist_id']),
+    annotations: DELETE,
+    writes: true,
+  }),
+  tool({
+    name: 'link_checklist',
+    title: 'Link checklist to trip',
+    description: 'Link one of your checklists to a trip or template. Items start unchecked on that trip.',
+    inputSchema: object({ trip_id: tripId, checklist_id: { type: 'string' } }, ['trip_id', 'checklist_id']),
+    annotations: { ...WRITE, idempotentHint: true },
+    writes: true,
+  }),
+  tool({
+    name: 'unlink_checklist',
+    title: 'Remove checklist from trip',
+    description: 'Remove a checklist from a trip (and that trip\'s check marks for it). The checklist itself is kept.',
+    inputSchema: object({ trip_id: tripId, checklist_id: { type: 'string' } }, ['trip_id', 'checklist_id']),
+    annotations: DELETE,
+    writes: true,
+  }),
+  tool({
+    name: 'check_checklist_items',
+    title: 'Check off checklist items',
+    description: 'Check or uncheck items of a checklist on one trip. Choose items by id or all_items.',
+    inputSchema: object({
+      trip_id: tripId,
+      checklist_id: { type: 'string' },
+      item_ids: { type: 'array', items: { type: 'string' } },
+      all_items: { type: 'boolean' },
+      checked: { type: 'boolean', description: 'false to uncheck. Defaults to true.' },
+    }, ['trip_id', 'checklist_id']),
+    annotations: { ...WRITE, idempotentHint: true },
+    writes: true,
+  }),
 ];
 
 export function listTools(canWrite: boolean) {
@@ -987,7 +1136,19 @@ const HANDLERS: Record<string, Handler> = {
   },
 
   async get_trip(args, key) {
-    return presentTrip(await getTrip(key, requireTripId(args)));
+    const id = requireTripId(args);
+    const [trip, checklists] = await Promise.all([
+      getTrip(key, id),
+      // Leave checklists out if the checklists migration hasn't been run yet.
+      getTripChecklists(key, id).catch((error) => {
+        if (error instanceof ConfigError) return null;
+        throw error;
+      }),
+    ]);
+    return {
+      ...presentTrip(trip),
+      ...(checklists ? { checklists: checklists.map((checklist) => presentChecklistSummary(checklist, true)) } : {}),
+    };
   },
 
   async create_trip(args, key) {
@@ -1194,6 +1355,131 @@ const HANDLERS: Record<string, Handler> = {
       return names;
     });
     return { removed: result };
+  },
+
+  async list_checklists(args, key) {
+    const words = typeof args.query === 'string' ? args.query.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    const includeItems = optionalBoolean(args, 'include_items') === true;
+    const checklists = (await listChecklists(key)).filter((checklist) => {
+      if (words.length === 0) return true;
+      const haystack = [checklist.name, checklist.description, ...checklist.items.map((item) => item.text)].join(' ').toLowerCase();
+      return words.every((word) => haystack.includes(word));
+    });
+    return {
+      count: checklists.length,
+      checklists: checklists.map((checklist) => (includeItems ? presentChecklist(checklist) : presentChecklistSummary(checklist, false))),
+    };
+  },
+
+  async get_checklist(args, key) {
+    const ids = textList(args, 'ids', 50, 100) ?? [];
+    if (ids.length === 0) throw new ToolError('Pass at least one checklist id in "ids".');
+    const byId = new Map((await listChecklists(key)).map((checklist) => [checklist.id, checklist]));
+    return {
+      checklists: ids.filter((id) => byId.has(id)).map((id) => presentChecklist(byId.get(id)!)),
+      not_found: ids.filter((id) => !byId.has(id)),
+    };
+  },
+
+  async get_trip_checklists(args, key) {
+    const checklists = await getTripChecklists(key, requireTripId(args));
+    return { count: checklists.length, checklists: checklists.map(presentTripChecklist) };
+  },
+
+  async create_checklist(args, key) {
+    const name = requiredText(args, 'name', 200);
+    const description = optionalText(args, 'description', 5000)?.trim() ?? '';
+    const items = itemTexts(args, 'items');
+    const tripIds = textList(args, 'link_to_trips', 50, 100) ?? [];
+    const created = await createChecklist(key, { name, description, items });
+    const linked: string[] = [];
+    const failed: { trip_id: string; error: string }[] = [];
+    for (const tripId of tripIds) {
+      try {
+        await setTripChecklistLink(key, tripId, created.id, true);
+        linked.push(tripId);
+      } catch (error) {
+        if (!(error instanceof ToolError)) throw error;
+        failed.push({ trip_id: tripId, error: error.message });
+      }
+    }
+    return {
+      created: { ...presentChecklist(created), linked_trips: undefined },
+      ...(tripIds.length ? { linked_to_trips: linked } : {}),
+      ...(failed.length ? { could_not_link: failed } : {}),
+    };
+  },
+
+  async update_checklist(args, key) {
+    const id = requiredText(args, 'checklist_id', 100);
+    const name = optionalText(args, 'name', 200)?.trim();
+    const description = optionalText(args, 'description', 5000);
+    const added = itemTexts(args, 'add_items');
+    const after = optionalText(args, 'add_after_item_id', 100);
+    const edits = args.edit_items === undefined ? [] : objectList(args, 'edit_items', MAX_CHECKLIST_ITEMS);
+    const removeIds = textList(args, 'remove_item_ids', MAX_CHECKLIST_ITEMS, 100) ?? [];
+    const order = textList(args, 'item_order', MAX_CHECKLIST_ITEMS, 100);
+
+    const { checklist } = await updateChecklist(key, id, (draft) => {
+      if (name) draft.name = name;
+      if (description !== undefined) draft.description = description.trim();
+      for (const edit of edits) findChecklistItem(draft, edit.item_id).text = requiredText(edit, 'text', 1000);
+      for (const itemId of removeIds) findChecklistItem(draft, itemId);
+      draft.items = draft.items.filter((item) => !removeIds.includes(item.id));
+      if (order) {
+        const byId = new Map(draft.items.map((item) => [item.id, item]));
+        const listed = order.map((itemId) => {
+          const item = byId.get(itemId);
+          if (!item) throw new ToolError(`No item "${itemId}" in checklist "${draft.name}".`);
+          return item;
+        });
+        const listedIds = new Set(order);
+        draft.items = [...new Set(listed), ...draft.items.filter((item) => !listedIds.has(item.id))];
+      }
+      if (added.length) {
+        const position = after ? draft.items.indexOf(findChecklistItem(draft, after)) + 1 : draft.items.length;
+        draft.items.splice(position, 0, ...added);
+      }
+      if (draft.items.length > MAX_CHECKLIST_ITEMS) throw new ToolError(`A checklist can have at most ${MAX_CHECKLIST_ITEMS} items.`);
+    });
+    return { updated: presentChecklist(checklist) };
+  },
+
+  async delete_checklist(args, key) {
+    const name = await deleteChecklist(key, requiredText(args, 'checklist_id', 100));
+    return { deleted: name };
+  },
+
+  async link_checklist(args, key) {
+    const tripIdValue = requireTripId(args);
+    const checklistId = requiredText(args, 'checklist_id', 100);
+    const added = await setTripChecklistLink(key, tripIdValue, checklistId, true);
+    const checklists = await getTripChecklists(key, tripIdValue);
+    return { linked: added ? 'yes' : 'it was already linked', trip_checklists: checklists.map((checklist) => presentChecklistSummary(checklist, true)) };
+  },
+
+  async unlink_checklist(args, key) {
+    const tripIdValue = requireTripId(args);
+    const checklistId = requiredText(args, 'checklist_id', 100);
+    const removed = await setTripChecklistLink(key, tripIdValue, checklistId, false);
+    if (!removed) throw new ToolError('That checklist is not linked to this trip.');
+    const checklists = await getTripChecklists(key, tripIdValue);
+    return { removed: true, trip_checklists: checklists.map((checklist) => presentChecklistSummary(checklist, true)) };
+  },
+
+  async check_checklist_items(args, key) {
+    const tripIdValue = requireTripId(args);
+    const checklistId = requiredText(args, 'checklist_id', 100);
+    const checked = optionalBoolean(args, 'checked') ?? true;
+    const allItems = optionalBoolean(args, 'all_items') === true;
+    const itemIds = textList(args, 'item_ids', MAX_CHECKLIST_ITEMS, 100) ?? [];
+    if (!allItems && itemIds.length === 0) throw new ToolError('Choose items with "item_ids" or "all_items": true.');
+
+    const checklist = (await getTripChecklists(key, tripIdValue)).find((entry) => entry.id === checklistId);
+    if (!checklist) throw new ToolError('That checklist is not linked to this trip. Use get_trip_checklists, or link_checklist first.');
+    const targets = allItems ? checklist.items.map((item) => item.id) : itemIds.map((itemId) => findChecklistItem(checklist, itemId).id);
+    const nowChecked = await setTripChecklistItems(key, tripIdValue, checklistId, targets, checked);
+    return { checklist: presentTripChecklist({ ...checklist, checkedItemIds: nowChecked }) };
   },
 };
 

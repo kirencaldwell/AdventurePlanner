@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { Trip } from './types';
 import './TripHeader.css';
-import { BackpackIcon, CompassIcon, MapIcon, NotebookIcon, PlusIcon, SunIcon } from './TripIcons';
+import { BackpackIcon, ChecklistIcon, CompassIcon, MapIcon, NotebookIcon, PlusIcon, SunIcon } from './TripIcons';
 
 interface TripTabsNavProps {
   activeTab: string;
@@ -11,6 +11,7 @@ interface TripTabsNavProps {
   addCategory: () => Promise<void>;
   notPackedCount: number;
   showDebrief?: boolean;
+  showChecklists?: boolean;
 }
 
 interface SectionTab {
@@ -26,6 +27,7 @@ export function TripTabsNav({
   addCategory,
   notPackedCount,
   showDebrief = true,
+  showChecklists = true,
 }: TripTabsNavProps) {
   const isTemplate = currentTrip.isTemplate === true;
   const categories = currentTrip.categories;
@@ -101,6 +103,7 @@ export function TripTabsNav({
             <span className="trip-nav-badge">{notPackedCount} left</span>
           )}
         </button>
+        {showChecklists && sectionButton({ id: 'checklists', label: 'Checklists', icon: <ChecklistIcon /> })}
         {!isTemplate && showDebrief && sectionButton({ id: 'debrief', label: 'Debrief', icon: <NotebookIcon /> })}
       </div>
 
