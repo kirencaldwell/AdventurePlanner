@@ -8,6 +8,18 @@ import {
   setChecklistItemsChecked,
   unlinkChecklist,
 } from './checklists';
+import {
+  cacheTripChecklists,
+  flushChecklistActions,
+  getCachedTripChecklists,
+  hasQueuedChecklistActions,
+  onTripChecklistsCached,
+  queueChecklistAction,
+  withPendingActions,
+  type ChecklistAction,
+} from './checklistOffline';
+import { isNetworkError, isOnline } from './offlineStore';
+import { hasLiveSession } from './supabaseClient';
 import { confirmDialog, promptDialog } from './dialogs';
 import type { Checklist, Trip, TripChecklist } from './types';
 
@@ -29,18 +41,44 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
 
   useEffect(() => {
     let cancelled = false;
-    void loadTripChecklists(trip.id).then(({ links: loaded, error }) => {
+    void (async () => {
+      // Show the copy on this device first, then refresh from the server.
+      const cached = await getCachedTripChecklists(trip.id);
+      if (cancelled) return;
+      if (cached) {
+        setLinks(cached);
+        setState('ready');
+      }
+      if (!isOnline() || !await hasLiveSession()) {
+        if (!cancelled && !cached) setState('ready');
+        return;
+      }
+      const { links: loaded, error } = await loadTripChecklists(trip.id);
       if (cancelled) return;
       if (error) {
+        if (isNetworkError(error)) {
+          setState('ready');
+          return;
+        }
         console.error('Failed to load trip checklists:', error);
         setState(isMissingChecklistTables(error) ? 'missing-tables' : 'error');
         return;
       }
-      setLinks(loaded);
+      setLinks(withPendingActions(trip.id, loaded));
       setState('ready');
+    })();
+    // Pick up a refresh of this trip's stored checklists (after reconnecting).
+    const stop = onTripChecklistsCached(tripId => {
+      if (tripId !== trip.id) return;
+      void getCachedTripChecklists(trip.id).then(cached => { if (!cancelled && cached) setLinks(cached); });
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; stop(); };
   }, [trip.id]);
+
+  // Keep this device's copy current.
+  useEffect(() => {
+    if (state === 'ready') cacheTripChecklists(trip.id, links);
+  }, [links, state, trip.id]);
 
   // Close the ⋯ menu on outside click
   useEffect(() => {
@@ -59,6 +97,7 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
   const linkedIds = new Set(links.map(link => link.checklist.id));
 
   const setChecked = async (checklistId: string, itemIds: string[], checked: boolean) => {
+    const action: ChecklistAction = { type: 'check', tripId: trip.id, checklistId, itemIds, checked };
     const before = links;
     setLinks(previous => previous.map(link => {
       if (link.checklist.id !== checklistId) return link;
@@ -66,7 +105,17 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
       itemIds.forEach(id => (checked ? ids.add(id) : ids.delete(id)));
       return { ...link, checkedItemIds: [...ids] };
     }));
+    // Offline, or with earlier changes still waiting, queue it so they're sent in order.
+    if (!isOnline() || hasQueuedChecklistActions() || !await hasLiveSession()) {
+      queueChecklistAction(action);
+      void flushChecklistActions();
+      return;
+    }
     const { checkedItemIds, error } = await setChecklistItemsChecked(trip.id, checklistId, itemIds, checked);
+    if (error && isNetworkError(error)) {
+      queueChecklistAction(action);
+      return;
+    }
     if (error || !checkedItemIds) {
       console.error('Failed to update checklist:', error);
       setLinks(before);
@@ -77,15 +126,31 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
     setLinks(previous => previous.map(link => link.checklist.id === checklistId ? { ...link, checkedItemIds } : link));
   };
 
+  /** Sends an action now, or queues it when offline. False if the server refused it. */
+  const sendOrQueue = async (action: ChecklistAction, send: () => Promise<{ error: { message: string } | null }>, failure: string) => {
+    if (isOnline() && !hasQueuedChecklistActions() && await hasLiveSession()) {
+      const { error } = await send();
+      if (!error) return true;
+      if (!isNetworkError(error)) {
+        console.error(failure, error);
+        showToast(`${failure}: ${error.message}`);
+        return false;
+      }
+    }
+    queueChecklistAction(action);
+    void flushChecklistActions();
+    return true;
+  };
+
   const link = async (checklist: Checklist) => {
     setPickerOpen(false);
-    const { error } = await linkChecklist(trip.id, checklist.id);
-    if (error) {
-      console.error('Failed to link checklist:', error);
-      showToast(`Couldn't add the checklist: ${error.message}`);
-      return;
-    }
-    setLinks(previous => [...previous, { checklist, checkedItemIds: [] }]);
+    const ok = await sendOrQueue(
+      { type: 'link', tripId: trip.id, checklist },
+      () => linkChecklist(trip.id, checklist.id),
+      "Couldn't add the checklist",
+    );
+    if (!ok) return;
+    setLinks(previous => previous.some(entry => entry.checklist.id === checklist.id) ? previous : [...previous, { checklist, checkedItemIds: [] }]);
   };
 
   const unlink = async (checklist: Checklist) => {
@@ -95,11 +160,12 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
       message: 'The checklist itself stays on your Checklists page.',
       confirmLabel: 'Remove',
     })) return;
-    const { error } = await unlinkChecklist(trip.id, checklist.id);
-    if (error) {
-      showToast(`Couldn't remove the checklist: ${error.message}`);
-      return;
-    }
+    const ok = await sendOrQueue(
+      { type: 'unlink', tripId: trip.id, checklistId: checklist.id },
+      () => unlinkChecklist(trip.id, checklist.id),
+      "Couldn't remove the checklist",
+    );
+    if (!ok) return;
     setLinks(previous => previous.filter(entry => entry.checklist.id !== checklist.id));
   };
 
@@ -109,11 +175,13 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
     if (!name) return;
     const created = await createChecklist(name);
     if (!created) return;
-    const { error } = await linkChecklist(trip.id, created.id);
-    if (error) {
-      showToast(`Couldn't add the checklist: ${error.message}`);
-      return;
-    }
+    const ok = await sendOrQueue(
+      { type: 'link', tripId: trip.id, checklist: created },
+      () => linkChecklist(trip.id, created.id),
+      "Couldn't add the checklist",
+    );
+    if (!ok) return;
+    setLinks(previous => [...previous, { checklist: created, checkedItemIds: [] }]);
     onEditChecklist(created.id);
   };
 

@@ -1,0 +1,42 @@
+.sync-status-pill {
+  position: fixed;
+  left: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 9998;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 120px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #f8fafc;
+  background: #334155;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.sync-status-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.sync-status-pill.syncing .sync-status-dot {
+  background: #38bdf8;
+  animation: syncPulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes syncPulse {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}
+
+@media print {
+  .sync-status-pill { display: none; }
+}

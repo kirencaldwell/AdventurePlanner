@@ -41,10 +41,11 @@ export async function loadMyChecklists(userId: string) {
 /** The trips (and templates) each checklist is linked to: checklistId -> trip ids. */
 export async function loadChecklistLinks(checklistIds: string[]) {
   if (checklistIds.length === 0) return new Map<string, string[]>();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('trip_checklists')
     .select('trip_id, checklist_id')
     .in('checklist_id', checklistIds);
+  if (error) return null;
   const links = new Map<string, string[]>();
   for (const row of data ?? []) {
     const list = links.get(row.checklist_id) ?? [];
@@ -84,6 +85,30 @@ export async function loadTripChecklists(tripId: string) {
       checkedItemIds: Array.isArray(row.checked_item_ids) ? row.checked_item_ids : [],
     }));
   return { links, error };
+}
+
+/** The linked checklists of several trips at once: tripId -> links. */
+export async function loadTripChecklistsForTrips(tripIds: string[]) {
+  const byTrip = new Map<string, TripChecklist[]>();
+  // Keep each request's URL short.
+  for (let start = 0; start < tripIds.length; start += 100) {
+    const { data, error } = await supabase
+      .from('trip_checklists')
+      .select('trip_id, checklist_id, checked_item_ids, added_at, checklists(*)')
+      .in('trip_id', tripIds.slice(start, start + 100))
+      .order('added_at', { ascending: true });
+    if (error) return { byTrip, error };
+    for (const row of data ?? []) {
+      if (!row.checklists) continue;
+      const list = byTrip.get(row.trip_id) ?? [];
+      list.push({
+        checklist: toChecklist(row.checklists as unknown as Record<string, unknown>),
+        checkedItemIds: Array.isArray(row.checked_item_ids) ? row.checked_item_ids : [],
+      });
+      byTrip.set(row.trip_id, list);
+    }
+  }
+  return { byTrip, error: null };
 }
 
 export async function linkChecklist(tripId: string, checklistId: string) {

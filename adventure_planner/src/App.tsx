@@ -17,6 +17,9 @@ import { ChecklistsView } from './ChecklistsView';
 import { TripChecklistsTab } from './TripChecklistsTab';
 import { useChecklists } from './useChecklists';
 import { copyTripChecklists } from './checklists';
+import { initChecklistOffline, prefetchTripChecklists } from './checklistOffline';
+import { isNetworkError, isOnline, offlineClearUser, offlineGet, offlineKeys, offlineSet } from './offlineStore';
+import { getPendingCount, reportPending, useOnline, useRetryTick } from './syncStatus';
 import { TripDashboard } from './TripDashboard';
 import { TripHeader } from './TripHeader';
 import { TripTab } from './TripTab';
@@ -26,7 +29,7 @@ import { WeatherTab } from './WeatherTab';
 import { DEFAULT_STATUSES, INITIAL_CATEGORIES, SAMPLE_GEAR_CLOSET_ITEMS } from './constants';
 import { alertDialog, confirmDialog, promptDialog } from './dialogs';
 import { getSpeechRecognition, type SpeechRecognitionLike } from './speech';
-import { supabase } from './supabaseClient';
+import { hasLiveSession, supabase } from './supabaseClient';
 import { SIMPLE_VIEWS, type AppView } from './tripUtils';
 import { STORAGE_KEYS, calcPersonPackingStats, calculateTripStats, clearTripParamsFromUrl, createDefaultTripDashboardFilters, formatDiscussionString, formatWeight, generateId, getCurrentUsername, getStoredViewState, getTripIdFromUrl, getTripUrl, normalizeTripCategories, normalizeVoiceItemName, parseDiscussionString, parseStravaEmbeds, parseTripNumber, parseVoicePackingUpdate, updateAutomaticDifficultyTag } from './tripUtils';
 import type { GearClosetItem, Item, NewItemOptions, StatusId, Trip, TripActivity, TripDay } from './types';
@@ -38,6 +41,31 @@ import { Analytics } from "@vercel/analytics/react";
 // How long before a failed weather lookup for the same trip is tried again.
 const WEATHER_RETRY_MS = 5 * 60 * 1000;
 
+/**
+ * The signed-in user saved in this browser by Supabase, for opening the app
+ * offline once the access token has expired. Supabase keeps the session
+ * stored when a refresh fails for lack of a connection, and refreshes it
+ * once the device is back online.
+ */
+function getStoredSessionUser(): User | null {
+  try {
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (!key || !/^sb-.+-auth-token$/.test(key)) continue;
+      const stored = JSON.parse(window.localStorage.getItem(key) || 'null');
+      if (!stored?.refresh_token) continue;
+      const storedUser = stored.user ?? JSON.parse(window.localStorage.getItem(`${key}-user`) || 'null')?.user;
+      if (storedUser?.id) return storedUser as User;
+    }
+  } catch {
+    // Storage unavailable or unreadable.
+  }
+  return null;
+}
+
+// Thrown when trips can't be loaded from the server for lack of a connection.
+class OfflineLoadError extends Error {}
+
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
@@ -48,6 +76,20 @@ function App() {
   // since are saved, so trips edited elsewhere (another device, a helper, or
   // the Claude connector) aren't overwritten by this tab's stale copy.
   const lastSavedTripsRef = useRef<Map<string, Trip>>(new Map());
+  // Trips edited on this device and not yet saved to Supabase. Kept on the
+  // device with a copy of every trip, so trips open and can be edited offline.
+  const pendingTripIdsRef = useRef<Set<string>>(new Set());
+  const tripsRef = useRef<Trip[]>([]);
+  const online = useOnline();
+  const [pendingTripCount, setPendingTripCount] = useState(0);
+  const tripRetryTick = useRetryTick(pendingTripCount > 0 && online);
+  // Goes up to reload trips and gear from the server (after reconnecting).
+  const [serverReloadNonce, setServerReloadNonce] = useState(0);
+  const persistPendingTrips = (userId: string) => {
+    setPendingTripCount(pendingTripIdsRef.current.size);
+    reportPending('trips', pendingTripIdsRef.current.size);
+    void offlineSet(offlineKeys.pendingTrips(userId), [...pendingTripIdsRef.current]);
+  };
   const [gearCloset, setGearCloset] = useState<GearClosetItem[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const showToast = (message: string, duration = 6000) => {
@@ -165,6 +207,23 @@ function App() {
       setToastMessage('Link: ' + link);
       setTimeout(() => setToastMessage(null), 4000);
     });
+  };
+
+  // Signing out removes this device's copy of the user's data, so warn
+  // first if some edits haven't been saved to the server yet.
+  const signOut = async () => {
+    const pending = getPendingCount();
+    if (pending > 0 && !await confirmDialog({
+      title: 'Sign out and lose unsynced changes?',
+      message: `${pending} ${pending === 1 ? 'change hasn\'t' : 'changes haven\'t'} been saved to your account yet. Connect to the internet first to keep ${pending === 1 ? 'it' : 'them'}.`,
+      confirmLabel: 'Sign out anyway',
+      danger: true,
+    })) return;
+    if (user) await offlineClearUser(user.id);
+    await initChecklistOffline(null);
+    const { error } = await supabase.auth.signOut();
+    // Offline, end the session on this device only.
+    if (error) await supabase.auth.signOut({ scope: 'local' });
   };
 
   const navigateToDashboard = () => {
@@ -289,20 +348,24 @@ function App() {
   // Handle Auth Session
   useEffect(() => {
     console.log('Initializing Supabase Auth session...');
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    // Keep the same user object while the same person is signed in, so a
+    // token refresh doesn't reload everything.
+    const applyUser = (next: User | null) => {
+      setUser(previous => (previous && next && previous.id === next.id ? previous : next));
+      if (!next) setIsInitialLoad(false);
+    };
+    // Offline, an expired session can't be refreshed yet. Keep the person
+    // signed in with their stored session until the connection comes back.
+    const offlineUser = () => (!isOnline() ? getStoredSessionUser() : null);
+
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
       console.log('Session initialized:', session ? 'User present' : 'No user');
-      setUser(session?.user ?? null);
-      if (!session) {
-        setIsInitialLoad(false);
-      }
+      applyUser(session?.user ?? (isNetworkError(error) ? getStoredSessionUser() : offlineUser()));
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       console.log('Auth state changed event:', event);
-      setUser(session?.user ?? null);
-      if (!session) {
-        setIsInitialLoad(false);
-      }
+      applyUser(session?.user ?? (event === 'SIGNED_OUT' ? null : offlineUser()));
     });
 
     return () => subscription.unsubscribe();
@@ -352,6 +415,27 @@ function App() {
           try { sessionStorage.removeItem('pending_trip_link'); } catch { /* storage unavailable */ }
         }
 
+        void initChecklistOffline(user.id);
+        // Show the copy on this device right away, then refresh from Supabase.
+        if (!cachedTripsLoaded) {
+          const [storedTrips, storedPending] = await Promise.all([
+            offlineGet<Trip[]>(offlineKeys.trips(user.id)),
+            offlineGet<string[]>(offlineKeys.pendingTrips(user.id)),
+          ]);
+          if (cancelled) return;
+          cachedTrips = Array.isArray(storedTrips) ? storedTrips : null;
+          cachedTripsLoaded = true;
+          pendingTripIdsRef.current = new Set(Array.isArray(storedPending) ? storedPending : []);
+          setPendingTripCount(pendingTripIdsRef.current.size);
+          reportPending('trips', pendingTripIdsRef.current.size);
+          if (cachedTrips && cachedTrips.length > 0 && !targetTripId && tripsRef.current.length === 0) {
+            showCachedTrips(cachedTrips);
+            setIsInitialLoad(false);
+          }
+        }
+
+        if (!await hasLiveSession()) throw new OfflineLoadError('No connection to refresh the session');
+
         const { data, error } = await supabase
           .from('trips')
           .select('*')
@@ -362,10 +446,11 @@ function App() {
           console.error('Supabase query error:', error);
           throw error;
         }
+        if (cancelled) return;
 
         console.log('Trips data received:', data);
 
-        let mappedTrips: Trip[] = Array.isArray(data)
+        const serverTrips: Trip[] = Array.isArray(data)
           ? data.map(row => normalizeTripCategories({
               id: row.id,
               name: row.name,
@@ -389,6 +474,8 @@ function App() {
               lastModified: Number(row.last_modified || Date.now())
             }))
           : [];
+        let mappedTrips = mergeWithLocalTrips(serverTrips);
+        void prefetchTripChecklists(mappedTrips.map(trip => trip.id));
 
         if (targetTripId) {
           const normalizedTargetId = targetTripId.trim().toLowerCase();
@@ -495,6 +582,12 @@ function App() {
           }
         }
       } catch (err: unknown) {
+        if (cancelled) return;
+        if (err instanceof OfflineLoadError || isNetworkError(err)) {
+          console.warn('Offline: using trips saved on this device.', err);
+          handleOfflineLoad(initialTargetTripIdRef.current);
+          return;
+        }
         console.error('Failed to load trips from Supabase:', err);
         setLoadError((err instanceof Error && err.message) || (typeof err === 'object' && err && 'message' in err && String(err.message)) || 'Unknown database error');
       } finally {
@@ -502,9 +595,112 @@ function App() {
       }
     };
 
+    let cancelled = false;
+    let cachedTrips: Trip[] | null = null;
+    let cachedTripsLoaded = false;
+
+    const showCachedTrips = (list: Trip[]) => {
+      // Trips with edits still waiting are left out, so the save effect sends them.
+      lastSavedTripsRef.current = new Map(list
+        .filter(trip => !pendingTripIdsRef.current.has(trip.id))
+        .map(trip => [trip.id, trip]));
+      tripsRef.current = list;
+      setTrips(list);
+      const tripStillExists = currentTripId ? list.some(trip => trip.id === currentTripId) : false;
+      if (!tripStillExists && view === 'trip-detail') {
+        setCurrentTripId(null);
+        setView('dashboard');
+        setActiveTab('trip');
+      }
+    };
+
+    // Server trips, except that trips edited on this device and not yet saved
+    // keep their local version (and are saved by the save effect).
+    const mergeWithLocalTrips = (fromServer: Trip[]) => {
+      const local = tripsRef.current.length > 0 ? tripsRef.current : (cachedTrips ?? []);
+      const localById = new Map(local.map(trip => [trip.id, trip]));
+      const saved = lastSavedTripsRef.current;
+      const keepLocal = (id: string) => localById.has(id) && (pendingTripIdsRef.current.has(id) || saved.get(id) !== localById.get(id));
+      const serverIds = new Set(fromServer.map(trip => trip.id));
+      const nextSaved = new Map<string, Trip>();
+      const merged = fromServer.map(trip => {
+        if (keepLocal(trip.id)) return localById.get(trip.id)!;
+        nextSaved.set(trip.id, trip);
+        return trip;
+      });
+      // Trips made on this device that haven't reached the server yet.
+      for (const trip of local) {
+        if (!serverIds.has(trip.id) && pendingTripIdsRef.current.has(trip.id)) merged.push(trip);
+      }
+      lastSavedTripsRef.current = nextSaved;
+      tripsRef.current = merged;
+      return merged;
+    };
+
+    const handleOfflineLoad = (targetTripId: string | null) => {
+      const list = cachedTrips ?? [];
+      if (tripsRef.current.length === 0 && list.length > 0) showCachedTrips(list);
+      if (targetTripId) {
+        const found = list.find(trip => trip.id.toLowerCase() === targetTripId.trim().toLowerCase());
+        if (found) {
+          if (tripsRef.current.length === 0) showCachedTrips(list);
+          setCurrentTripId(found.id);
+          setView('trip-detail');
+          setAccessDeniedTrip(null);
+        } else {
+          showToast("You're offline, and this trip isn't saved on this device yet.");
+        }
+        initialTargetTripIdRef.current = null;
+      } else if (list.length === 0 && tripsRef.current.length === 0) {
+        showToast("You're offline. Your trips will be saved on this device the next time you're connected.");
+      }
+      setIsInitialLoad(false);
+      // Online but the session couldn't be refreshed yet: try again shortly.
+      if (isOnline()) {
+        setTimeout(() => { if (!cancelled) setServerReloadNonce(value => value + 1); }, 20000);
+      }
+    };
+
     loadTrips();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- reload trips only when the signed-in user changes
-  }, [user]);
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reload trips only when the signed-in user changes or the connection comes back
+  }, [user?.id, serverReloadNonce]);
+
+  // Checklists refresh along with trips (after reconnecting).
+  useEffect(() => {
+    if (serverReloadNonce > 0) void checklistsState.reload();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reload is stable per user
+  }, [serverReloadNonce]);
+
+  // Keep tripsRef current for the load and save effects.
+  useEffect(() => {
+    tripsRef.current = trips;
+  }, [trips]);
+
+  // When the connection comes back, refresh trips, gear and checklists from the server.
+  const wasOnlineRef = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnlineRef.current && user) setServerReloadNonce(value => value + 1);
+    wasOnlineRef.current = online;
+  }, [online, user]);
+
+  // Keep this device's copy of the trips current.
+  useEffect(() => {
+    if (!user || isInitialLoad || isGuest) return;
+    const userId = user.id;
+    const timeoutId = setTimeout(() => {
+      void offlineSet(offlineKeys.trips(userId), trips);
+      // Forget pending edits of trips that are gone (deleted or left).
+      const ids = new Set(trips.map(trip => trip.id));
+      const pending = pendingTripIdsRef.current;
+      if ([...pending].some(id => !ids.has(id))) {
+        pendingTripIdsRef.current = new Set([...pending].filter(id => ids.has(id)));
+        persistPendingTrips(userId);
+      }
+    }, 300);
+    return () => clearTimeout(timeoutId);
+  }, [trips, user, isInitialLoad, isGuest]);
+
 
   // Signed-out visitors can open and edit a trip that has link sharing on.
   useEffect(() => {
@@ -607,6 +803,10 @@ function App() {
     const timeoutId = setTimeout(() => {
       const changedTrips = trips.filter(t => lastSavedTripsRef.current.get(t.id) !== t);
       if (changedTrips.length === 0) return;
+      // Remember them on this device until Supabase has them.
+      changedTrips.forEach(t => pendingTripIdsRef.current.add(t.id));
+      persistPendingTrips(user.id);
+      if (!isOnline()) return; // Sent when the connection comes back.
       changedTrips.forEach(t => lastSavedTripsRef.current.set(t.id, t));
       const upsertData = changedTrips.map(t => ({
         id: t.id,
@@ -629,6 +829,13 @@ function App() {
 
       console.log('Upserting trips to Supabase:', upsertData);
       tripSaveQueueRef.current = tripSaveQueueRef.current.then(async () => {
+        if (!await hasLiveSession()) {
+          // Signed-in session not refreshed yet (just reconnected): retried shortly.
+          changedTrips.forEach(t => {
+            if (lastSavedTripsRef.current.get(t.id) === t) lastSavedTripsRef.current.delete(t.id);
+          });
+          return;
+        }
         const { error } = await supabase.from('trips').upsert(upsertData);
         if (error) {
           console.error('Failed to save trips to Supabase:', error);
@@ -636,10 +843,17 @@ function App() {
           changedTrips.forEach(t => {
             if (lastSavedTripsRef.current.get(t.id) === t) lastSavedTripsRef.current.delete(t.id);
           });
+          // Without a connection, the changes stay on this device and are sent later.
+          if (isNetworkError(error)) return;
           setToastMessage(`Couldn't save your changes: ${error.message}`);
           setTimeout(() => setToastMessage(null), 6000);
         } else {
           console.log('Trips saved successfully');
+          // Done, unless the trip changed again meanwhile (that change is saved next).
+          changedTrips.forEach(t => {
+            if (tripsRef.current.find(trip => trip.id === t.id) === t) pendingTripIdsRef.current.delete(t.id);
+          });
+          persistPendingTrips(user.id);
           changedTrips.forEach(t => {
             const sourceTripId = pendingChecklistCopiesRef.current.get(t.id);
             if (!sourceTripId) return;
@@ -649,14 +863,20 @@ function App() {
         }
       }).catch(error => {
         console.error('Failed to save trips to Supabase:', error);
+        changedTrips.forEach(t => {
+          if (lastSavedTripsRef.current.get(t.id) === t) lastSavedTripsRef.current.delete(t.id);
+        });
       });
     }, 1000);
 
     return () => clearTimeout(timeoutId);
-  }, [trips, isInitialLoad, user]);
+  }, [trips, isInitialLoad, user, online, tripRetryTick]);
 
   // The last version of each gear item sent to (or loaded from) Supabase.
   const lastSavedGearRef = useRef<Map<string, GearClosetItem>>(new Map());
+  // Gear items edited on this device and not yet saved.
+  const pendingGearIdsRef = useRef<Set<string>>(new Set());
+  const gearClosetRef = useRef<GearClosetItem[]>([]);
 
   // Load gear closet from Supabase when user is set
   useEffect(() => {
@@ -664,11 +884,33 @@ function App() {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clears the gear closet when the user signs out
       setGearCloset([]);
       lastSavedGearRef.current = new Map();
+      gearClosetRef.current = [];
+      pendingGearIdsRef.current = new Set();
+      reportPending('gear', 0);
       return;
     }
 
+    let cancelled = false;
+    const userId = user.id;
     const loadGearCloset = async () => {
       try {
+        // Show the copy on this device first, then refresh from Supabase.
+        const [storedGear, storedPending] = await Promise.all([
+          offlineGet<GearClosetItem[]>(offlineKeys.gear(userId)),
+          offlineGet<string[]>(offlineKeys.pendingGear(userId)),
+        ]);
+        if (cancelled) return;
+        pendingGearIdsRef.current = new Set(Array.isArray(storedPending) ? storedPending : []);
+        reportPending('gear', pendingGearIdsRef.current.size);
+        if (Array.isArray(storedGear) && gearClosetRef.current.length === 0) {
+          lastSavedGearRef.current = new Map(storedGear
+            .filter(item => !pendingGearIdsRef.current.has(item.id))
+            .map(item => [item.id, item]));
+          gearClosetRef.current = storedGear;
+          setGearCloset(storedGear);
+        }
+        if (!isOnline() || !await hasLiveSession()) return;
+
         const { data, error } = await supabase
           .from('gear_closet')
           .select('*')
@@ -679,6 +921,7 @@ function App() {
           console.error('Failed to load gear closet from Supabase:', error);
           return;
         }
+        if (cancelled) return;
 
         if (Array.isArray(data)) {
           const mapped: GearClosetItem[] = data.map(row => ({
@@ -691,8 +934,17 @@ function App() {
             description: row.description ?? undefined,
             lastModified: row.last_modified ? Number(row.last_modified) : undefined,
           }));
-          lastSavedGearRef.current = new Map(mapped.map(item => [item.id, item]));
-          setGearCloset(mapped);
+          // Keep items edited on this device that Supabase doesn't have yet.
+          const pending = pendingGearIdsRef.current;
+          const local = new Map(gearClosetRef.current.map(item => [item.id, item]));
+          const merged = mapped.map(item => (pending.has(item.id) && local.get(item.id)) || item);
+          const serverIds = new Set(mapped.map(item => item.id));
+          for (const item of gearClosetRef.current) {
+            if (pending.has(item.id) && !serverIds.has(item.id)) merged.push(item);
+          }
+          lastSavedGearRef.current = new Map(mapped.filter(item => !pending.has(item.id)).map(item => [item.id, item]));
+          gearClosetRef.current = merged;
+          setGearCloset(merged);
         }
       } catch (err) {
         console.error('Unexpected error loading gear closet:', err);
@@ -700,7 +952,17 @@ function App() {
     };
 
     loadGearCloset();
-  }, [user]);
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the signed-in user changes or the connection comes back
+  }, [user?.id, serverReloadNonce]);
+
+  useEffect(() => {
+    gearClosetRef.current = gearCloset;
+    if (!user || isInitialLoad) return;
+    const userId = user.id;
+    const timeoutId = setTimeout(() => void offlineSet(offlineKeys.gear(userId), gearCloset), 300);
+    return () => clearTimeout(timeoutId);
+  }, [gearCloset, user, isInitialLoad]);
 
   // Save gear closet to Supabase on change (debounced). Only items that
   // changed since the last save are written, and only items this tab saved
@@ -715,6 +977,19 @@ function App() {
       const changed = current.filter(item => saved.get(item.id) !== item);
       const currentIds = new Set(current.map(item => item.id));
       const deletedIds = [...saved.keys()].filter(id => !currentIds.has(id));
+      const pending = pendingGearIdsRef.current;
+      const pendingBefore = pending.size;
+      changed.forEach(item => pending.add(item.id));
+      // Deleted items that never reached the server need no delete.
+      [...pending].forEach(id => { if (!currentIds.has(id) && !saved.has(id)) pending.delete(id); });
+      const persistPendingGear = () => {
+        reportPending('gear', pending.size);
+        void offlineSet(offlineKeys.pendingGear(user.id), [...pending]);
+      };
+      if (pending.size !== pendingBefore || changed.length > 0) persistPendingGear();
+      // Offline, keep the changes on this device; they're sent once back online.
+      // (Deletes wait in lastSavedGearRef until then.)
+      if (!isOnline() || !await hasLiveSession()) return;
       changed.forEach(item => saved.set(item.id, item));
       deletedIds.forEach(id => saved.delete(id));
 
@@ -736,6 +1011,11 @@ function App() {
           changed.forEach(item => {
             if (saved.get(item.id) === item) saved.delete(item.id);
           });
+        } else {
+          changed.forEach(item => {
+            if (gearClosetRef.current.find(entry => entry.id === item.id) === item) pending.delete(item.id);
+          });
+          persistPendingGear();
         }
       }
 
@@ -746,12 +1026,17 @@ function App() {
           .in('id', deletedIds);
         if (deleteError) {
           console.error('Failed to delete gear closet items from Supabase:', deleteError);
+          // Try the delete again later if it never reached the server.
+          if (isNetworkError(deleteError)) {
+            const latest = new Set(gearClosetRef.current.map(item => item.id));
+            deletedIds.forEach(id => { if (!latest.has(id) && !saved.has(id)) saved.set(id, { id, name: '' }); });
+          }
         }
       }
     }, 1000);
 
     return () => clearTimeout(timeoutId);
-  }, [gearCloset, user, isInitialLoad]);
+  }, [gearCloset, user, isInitialLoad, online, tripRetryTick]);
 
   // Gear Closet CRUD handlers
   const addGearClosetItem = (item: Omit<GearClosetItem, 'id' | 'lastModified'>) => {
@@ -2376,7 +2661,7 @@ function App() {
       onOpenTemplates={openTemplates}
       onOpenChecklists={() => openChecklists()}
       onOpenSettings={openSettings}
-      onSignOut={() => supabase.auth.signOut()}
+      onSignOut={() => void signOut()}
     />
   );
 
@@ -2421,7 +2706,7 @@ function App() {
     return (
       <>
         {globalNav}
-        <SettingsView userEmail={user.email} onSignOut={() => supabase.auth.signOut()} />
+        <SettingsView userEmail={user.email} onSignOut={() => void signOut()} />
         {toastMessage && <div className="app-toast" role="status">{toastMessage}</div>}
       </>
     );
@@ -2537,7 +2822,7 @@ function App() {
                 type="button"
                 className="access-denied-secondary-btn"
                 onClick={async () => {
-                  await supabase.auth.signOut();
+                  await signOut();
                   setUser(null);
                   setAccessDeniedTrip(null);
                 }}

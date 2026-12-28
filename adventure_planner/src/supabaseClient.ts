@@ -8,3 +8,17 @@ if (!supabaseUrl || !supabaseAnonKey) {
 }
 
 export const supabase = createClient(supabaseUrl || '', supabaseAnonKey || '');
+
+/**
+ * True when there's a usable session. Right after reconnecting, an expired
+ * session may not be refreshed yet; requests sent then would go out without
+ * the user's identity and see no data, so loads and saves wait for this.
+ */
+export async function hasLiveSession() {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    return Boolean(session);
+  } catch {
+    return false;
+  }
+}
