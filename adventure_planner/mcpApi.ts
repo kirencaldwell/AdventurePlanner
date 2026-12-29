@@ -6,7 +6,8 @@
 // supabase/migrations/20261203_add_gear_closet_access_tokens.sql and
 // 20261226_add_mcp_read_write.sql). The service role key is never used here.
 
-import type { Trip } from './src/types.js';
+import type { ChecklistItem, Trip } from './src/types.js';
+import { normalizeChecklistItem, toAssignments, toRoles } from './src/checklistPeople.js';
 
 export class AuthError extends Error {}
 export class ConfigError extends Error {}
@@ -16,6 +17,8 @@ export class ConflictError extends Error {}
 
 const READ_WRITE_MIGRATION = '20261226_add_mcp_read_write.sql';
 const CHECKLISTS_MIGRATION = '20261228_add_checklists.sql';
+const CHECKLIST_ASSIGNMENTS_MIGRATION = '20261229_add_checklist_assignments.sql';
+const ASSIGNMENT_FUNCTIONS = ['mcp_set_trip_checklist_assignees', 'mcp_set_trip_checklist_role'];
 
 function supabaseConfig() {
   const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)?.replace(/\/$/, '');
@@ -61,7 +64,9 @@ export async function rpc<T>(name: string, args: Record<string, unknown>): Promi
   if (message.startsWith('ap_invalid')) throw new ToolError(message.replace(/^ap_invalid:\s*/, ''));
   if (code === 'PGRST202' || code === '42883') {
     console.error(`Supabase function ${name} is missing:`, raw);
-    const migration = name.includes('checklist') ? CHECKLISTS_MIGRATION : READ_WRITE_MIGRATION;
+    const migration = ASSIGNMENT_FUNCTIONS.includes(name)
+      ? CHECKLIST_ASSIGNMENTS_MIGRATION
+      : name.includes('checklist') ? CHECKLISTS_MIGRATION : READ_WRITE_MIGRATION;
     throw new ConfigError(`This feature needs a database update. Run ${migration} in Supabase.`);
   }
   console.error(`Supabase ${name} failed:`, response.status, raw);
@@ -216,10 +221,7 @@ export async function createTrip(accessKey: string, trip: Omit<StoredTrip, 'id' 
 
 // ---------- checklists ----------
 
-export interface ChecklistItemData {
-  id: string;
-  text: string;
-}
+export type ChecklistItemData = ChecklistItem;
 
 export interface StoredChecklist {
   id: string;
@@ -232,6 +234,10 @@ export interface StoredChecklist {
   trips: { id: string; name: string; isTemplate: boolean }[];
   /** Items checked on one trip (mcp_get_trip_checklists only). */
   checkedItemIds: string[];
+  /** This trip's own people per item (mcp_get_trip_checklists only). */
+  assignments: Record<string, string[]>;
+  /** Who plays each role on the trip (mcp_get_trip_checklists only). */
+  roles: Record<string, string>;
 }
 
 function toStoredChecklist(row: Record<string, unknown>): StoredChecklist {
@@ -241,7 +247,7 @@ function toStoredChecklist(row: Record<string, unknown>): StoredChecklist {
     description: typeof row.description === 'string' ? row.description : '',
     items: asArray<Record<string, unknown>>(row.items)
       .filter((item) => item && typeof item === 'object' && item.id !== undefined)
-      .map((item) => ({ id: String(item.id), text: typeof item.text === 'string' ? item.text : '' })),
+      .map(normalizeChecklistItem),
     isOwner: row.is_owner === true,
     lastModified: row.last_modified === null || row.last_modified === undefined ? null : Number(row.last_modified),
     trips: asArray<Record<string, unknown>>(row.trips).map((trip) => ({
@@ -250,6 +256,8 @@ function toStoredChecklist(row: Record<string, unknown>): StoredChecklist {
       isTemplate: trip.is_template === true,
     })),
     checkedItemIds: asArray<unknown>(row.checked_item_ids).map(String),
+    assignments: toAssignments(row.assignments),
+    roles: toRoles(row.roles),
   };
 }
 
@@ -333,4 +341,34 @@ export async function setTripChecklistItems(
     p_item_ids: itemIds,
     p_checked: checked,
   })).map(String);
+}
+
+export async function setTripChecklistAssignees(
+  accessKey: string,
+  tripId: string,
+  checklistId: string,
+  itemIds: string[],
+  personIds: string[] | null,
+): Promise<Record<string, string[]>> {
+  return toAssignments(await rpc<unknown>('mcp_set_trip_checklist_assignees', {
+    p_token: accessKey,
+    p_trip_id: tripId,
+    p_checklist_id: checklistId,
+    p_item_ids: itemIds,
+    p_person_ids: personIds,
+  }));
+}
+
+export async function setTripChecklistRole(
+  accessKey: string,
+  tripId: string,
+  role: string,
+  personId: string | null,
+): Promise<Record<string, string>> {
+  return toRoles(await rpc<unknown>('mcp_set_trip_checklist_role', {
+    p_token: accessKey,
+    p_trip_id: tripId,
+    p_role: role,
+    p_person_id: personId,
+  }));
 }

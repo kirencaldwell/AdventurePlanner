@@ -112,6 +112,12 @@ export interface ChecklistItem {
   text: string;
   /** Ticked on the Checklists page itself. Trips keep their own ticks. */
   checked?: boolean;
+  /** A phase heading ("Before driving"), not a step. Items below it are in that phase. */
+  heading?: boolean;
+  /** Who does it: names or roles ("Kiren", "Adult 1", "Everyone"), matched to each trip's people. */
+  assignees?: string[];
+  /** With several people: "each" (default) checks it per person, "any" once for the group. */
+  mode?: 'each' | 'any';
 }
 
 // A reusable checklist from the Checklists page. Trips link to it and keep
@@ -128,4 +134,8 @@ export interface Checklist {
 export interface TripChecklist {
   checklist: Checklist;
   checkedItemIds: string[];
+  /** This trip's own choice of people for an item: item id -> person ids. */
+  assignments?: Record<string, string[]>;
+  /** Who plays each role on this trip: role (lower case) -> person id. */
+  roles?: Record<string, string>;
 }
