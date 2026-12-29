@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import './Checklists.css';
 import {
   CHECKLIST_ASSIGNMENTS_MIGRATION,
@@ -65,6 +65,20 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
   const setViewPersonId = (id: string) => {
     setViewPersonIdState(id);
     try { localStorage.setItem(viewKey, id); } catch { /* private mode */ }
+  };
+  // List (one person or everyone) or side-by-side columns, one per person.
+  // Columns only fit on wide screens; they're the default there.
+  const isWide = useIsWide();
+  const [layoutChoice, setLayoutChoiceState] = useState<'list' | 'columns' | null>(() => {
+    try {
+      const stored = localStorage.getItem(LAYOUT_KEY);
+      if (stored === 'list' || stored === 'columns') return stored;
+    } catch { /* private mode */ }
+    return null;
+  });
+  const setLayoutChoice = (choice: 'list' | 'columns') => {
+    setLayoutChoiceState(choice);
+    try { localStorage.setItem(LAYOUT_KEY, choice); } catch { /* private mode */ }
   };
   const people = trip.people;
   const viewPerson = people.find(person => person.id === viewPersonId) ?? null;
@@ -150,6 +164,8 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
     step.resolved.personIds.includes(personId)
     && !isItemDone(step.item, step.resolved, checkedSets.get(step.link.checklist.id)!, personId));
   const usesAssignments = steps.some(step => step.resolved.personIds.length > 0 || step.resolved.unmatched.length > 0);
+  const canUseColumns = isWide && people.length > 1 && usesAssignments;
+  const columns = canUseColumns && (layoutChoice ?? 'columns') === 'columns';
 
   /** Sends an assignment or role change, queues it offline. Applies `local` right away. */
   const sendPeopleChange = async (
@@ -308,9 +324,15 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
     .sort((a, b) => a.name.localeCompare(b.name));
 
   return (
-    <div className="trip-checklists">
+    <div className={`trip-checklists ${columns ? 'columns' : ''}`}>
       <header className="trip-checklists-header">
         <h2>Checklists</h2>
+        {canUseColumns && state === 'ready' && shown.length > 0 && (
+          <div className="checklist-layout-toggle" role="group" aria-label="Layout">
+            <button type="button" className={!columns ? 'selected' : ''} aria-pressed={!columns} onClick={() => setLayoutChoice('list')}>List</button>
+            <button type="button" className={columns ? 'selected' : ''} aria-pressed={columns} onClick={() => setLayoutChoice('columns')}>Side by side</button>
+          </div>
+        )}
         <button type="button" className="new-trip-btn" onClick={() => setPickerOpen(true)} disabled={state === 'loading'}>
           + Link a checklist
         </button>
@@ -326,7 +348,7 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
         </div>
       ) : (
         <>
-          {people.length > 1 && usesAssignments && (
+          {!columns && people.length > 1 && usesAssignments && (
             <div className="checklist-people-bar" role="group" aria-label="Whose steps to show">
               <button type="button" className={!viewPerson ? 'selected' : ''} aria-pressed={!viewPerson} onClick={() => setViewPersonId('')}>Everyone</button>
               {people.map(person => (
@@ -359,6 +381,16 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
             </div>
           )}
 
+          {columns ? (
+            <PeopleColumns
+              steps={steps}
+              people={people}
+              userId={userId}
+              checkedSets={checkedSets}
+              onCheck={(checklistId, ids, value) => void setChecked(checklistId, ids, value)}
+              onAssign={step => setOverriding({ checklistId: step.link.checklist.id, item: step.item, resolved: step.resolved })}
+            />
+          ) : <>
           {usesAssignments && people.length > 0 && (
             <NextSteps
               people={people}
@@ -479,6 +511,7 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
             );
           })}
         </div>
+          </>}
         </>
       )}
 
@@ -558,6 +591,23 @@ function ChecklistPicker({
       </div>
     </div>
   );
+}
+
+const LAYOUT_KEY = 'checklist-layout';
+const WIDE_QUERY = '(min-width: 900px)';
+
+/** True while the window is wide enough for side-by-side columns. */
+function useIsWide() {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(WIDE_QUERY).matches);
+  useEffect(() => {
+    const query = window.matchMedia?.(WIDE_QUERY);
+    if (!query) return;
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return wide;
 }
 
 const firstName = (person: Person) => (person.name || 'Unnamed').trim().split(/\s+/)[0];
@@ -803,6 +853,113 @@ function TripAssigneePicker({
           <button type="button" className="app-dialog-confirm" onClick={() => onSave(chosen)}>Save</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Every person's steps side by side, plus a column for steps nobody has yet. */
+function PeopleColumns({
+  steps,
+  people,
+  userId,
+  checkedSets,
+  onCheck,
+  onAssign,
+}: {
+  steps: NextStep[];
+  people: Person[];
+  userId: string;
+  checkedSets: Map<string, Set<string>>;
+  onCheck: (checklistId: string, ids: string[], checked: boolean) => void;
+  onAssign: (step: NextStep) => void;
+}) {
+  const byId = new Map(people.map(person => [person.id, person]));
+  const checkIdFor = (step: NextStep, personId?: string) =>
+    personId && step.resolved.perPerson ? personCheckId(step.item.id, personId) : step.item.id;
+  const isDone = (step: NextStep, personId?: string) =>
+    isItemDone(step.item, step.resolved, checkedSets.get(step.link.checklist.id)!, personId);
+  const unassigned = steps.filter(step => step.resolved.personIds.length === 0);
+  const columns: { key: string; title: string; person: Person | null; steps: NextStep[] }[] = [
+    ...people.map(person => ({
+      key: person.id,
+      title: `${person.name || 'Unnamed'}${person.userId === userId ? ' (you)' : ''}`,
+      person,
+      steps: steps.filter(step => step.resolved.personIds.includes(person.id)),
+    })),
+    ...(unassigned.length ? [{ key: 'nobody', title: 'Not assigned yet', person: null, steps: unassigned }] : []),
+  ];
+
+  return (
+    <div className="checklist-columns" style={{ '--column-count': columns.length } as CSSProperties}>
+      {columns.map(column => {
+        const personId = column.person?.id;
+        const done = column.steps.filter(step => isDone(step, personId)).length;
+        const total = column.steps.length;
+        const next = column.steps.find(step => !isDone(step, personId));
+        // Group by checklist, then phase, keeping trip order.
+        const groups: { key: string; checklist: string; phase: string; steps: NextStep[] }[] = [];
+        column.steps.forEach(step => {
+          const key = `${step.link.checklist.id}|${step.phase}`;
+          const last = groups[groups.length - 1];
+          if (last?.key === key) last.steps.push(step);
+          else groups.push({ key, checklist: step.link.checklist.name || 'Untitled checklist', phase: step.phase, steps: [step] });
+        });
+        return (
+          <section
+            key={column.key}
+            className={`checklist-column ${column.person ? '' : 'nobody'} ${total > 0 && done === total ? 'complete' : ''}`}
+            aria-label={column.title}
+          >
+            <header className="checklist-column-header">
+              <h3>{column.title}</h3>
+              <span className="trip-checklist-count">{total === 0 ? 'Nothing assigned' : done === total ? 'All done 🎉' : `${done} of ${total}`}</span>
+            </header>
+            {total > 0 && column.person && (
+              <div className="trip-checklist-progress" aria-hidden="true">
+                <span style={{ width: `${(done / total) * 100}%` }} />
+              </div>
+            )}
+            {groups.map((group, index) => (
+              <div key={`${group.key}-${index}`} className="checklist-column-group">
+                {(index === 0 || groups[index - 1].steps[0].link !== group.steps[0].link) && (
+                  <h4 className="checklist-column-checklist">{group.checklist}</h4>
+                )}
+                {group.phase && <h5 className="checklist-column-phase">{group.phase}</h5>}
+                <ul className="trip-checklist-items">
+                  {group.steps.map(step => {
+                    const id = checkIdFor(step, personId);
+                    const checked = checkedSets.get(step.link.checklist.id)!.has(id);
+                    const others = step.resolved.personIds.filter(other => other !== personId)
+                      .map(other => byId.get(other)).filter((other): other is Person => Boolean(other));
+                    const label = column.person
+                      ? others.length
+                        ? `${step.resolved.perPerson ? 'with' : 'or'} ${others.map(firstName).join(', ')}`
+                        : ''
+                      : step.resolved.unmatched.length
+                        ? step.resolved.unmatched.map(name => `${name}?`).join(', ')
+                        : '+ Who';
+                    return (
+                      <li key={step.item.id} className={`trip-checklist-row ${step === next && column.person ? 'next' : ''}`}>
+                        <label className={checked ? 'checked' : ''}>
+                          <input type="checkbox" checked={checked} onChange={event => onCheck(step.link.checklist.id, [id], event.target.checked)} />
+                          <span>{step.item.text || 'Untitled item'}</span>
+                        </label>
+                        <button
+                          type="button"
+                          className={`trip-checklist-who ${label ? '' : 'quiet'} ${column.person ? '' : 'empty'} ${step.resolved.overridden ? 'overridden' : ''}`}
+                          onClick={() => onAssign(step)}
+                          aria-label={`Who does “${step.item.text || 'item'}”`}
+                          title={step.resolved.overridden ? 'Changed for this trip' : 'Who does this'}
+                        >{label || '⇄'}</button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </section>
+        );
+      })}
     </div>
   );
 }
