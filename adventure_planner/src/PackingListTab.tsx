@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { DEFAULT_STATUSES } from './constants';
 import { calcPersonPackingStats, formatWeight, renderTextWithLinks, toOz } from './tripUtils';
@@ -96,6 +96,22 @@ export function PackingListTab({
   const menuRef = useRef<HTMLDivElement>(null);
   const switcherRef = useRef<HTMLDivElement>(null);
   const [switcherStuck, setSwitcherStuck] = useState(false);
+  // List (one person at a time) or side-by-side columns, one per person.
+  // Columns only fit on wide screens; they're the default there.
+  const isWide = useIsWide();
+  const [layoutChoice, setLayoutChoiceState] = useState<'list' | 'columns' | null>(() => {
+    try {
+      const stored = localStorage.getItem(LAYOUT_KEY);
+      if (stored === 'list' || stored === 'columns') return stored;
+    } catch { /* private mode */ }
+    return null;
+  });
+  const setLayoutChoice = (choice: 'list' | 'columns') => {
+    setLayoutChoiceState(choice);
+    try { localStorage.setItem(LAYOUT_KEY, choice); } catch { /* private mode */ }
+  };
+  const canUseColumns = isWide && people.length > 1;
+  const columns = canUseColumns && (layoutChoice ?? 'columns') === 'columns';
 
   // Default to the signed-in user's own list, then the first packer
   const person: Person | undefined =
@@ -122,7 +138,7 @@ export function PackingListTab({
   }, [menuOpen]);
 
   // Shade the person row once it is pinned under the trip tabs
-  const pinSwitcher = people.length > 1;
+  const pinSwitcher = people.length > 1 && !columns;
   useEffect(() => {
     const el = switcherRef.current;
     if (!pinSwitcher || !el) {
@@ -162,7 +178,7 @@ export function PackingListTab({
 
   const personName = (id?: string) => people.find(p => p.id === id)?.name;
 
-  const renderRow = (item: Item) => {
+  const renderRow = (item: Item, person: Person | undefined, inColumn = false) => {
     const status = person ? getStatus(item, person.id) : 'not-packed';
     const qty = person ? getQuantity(item, person.id) : 1;
     const weightOz = getWeightOz(item, person?.id, gearCloset);
@@ -185,7 +201,16 @@ export function PackingListTab({
 
     return (
       <li key={item.id} className={`pk-row ${isPacked || isSkipped ? 'pk-row-done' : ''}`}>
-        <button type="button" className="pk-row-main" onClick={() => setOpenItemId(item.id)} title="Show details">
+        <button
+          type="button"
+          className="pk-row-main"
+          onClick={() => {
+            // The details sheet is for one person's copy, so a column picks its person
+            if (inColumn && person) setChosenPersonId(person.id);
+            setOpenItemId(item.id);
+          }}
+          title="Show details"
+        >
           <span className="pk-row-text">
             <span className="pk-row-name">{item.name}</span>
             {meta.length > 0 && (
@@ -209,7 +234,7 @@ export function PackingListTab({
   };
 
   const summaryParts: string[] = [];
-  if (person && personStats) {
+  if (person && personStats && !columns) {
     summaryParts.push(`${personStats.packedCount} of ${personStats.totalCount} packed`);
     if (personStats.plannedWeightOz > 0) {
       const breakdown = [
@@ -224,7 +249,7 @@ export function PackingListTab({
   }
 
   return (
-    <div className="pk-view">
+    <div className={`pk-view${columns ? ' columns' : ''}`}>
       <div className="pk-card">
         <header className="pk-head">
           <div className="pk-title-row">
@@ -232,9 +257,15 @@ export function PackingListTab({
               <h2>{activeCategory.name}</h2>
               <p className="pk-summary">
                 {summaryParts.join(' · ')}
-                {person && people.length > 1 && <> for {person.name}</>}
+                {person && people.length > 1 && !columns && <> for {person.name}</>}
               </p>
             </div>
+            {canUseColumns && (
+              <div className="pk-layout-toggle" role="group" aria-label="Layout">
+                <button type="button" className={!columns ? 'selected' : ''} aria-pressed={!columns} onClick={() => setLayoutChoice('list')}>List</button>
+                <button type="button" className={columns ? 'selected' : ''} aria-pressed={columns} onClick={() => setLayoutChoice('columns')}>Side by side</button>
+              </div>
+            )}
             <div className="pk-menu" ref={menuRef}>
               <button
                 type="button"
@@ -297,6 +328,52 @@ export function PackingListTab({
           </div>
         </header>
 
+        {columns ? (
+          <div className="pk-columns" style={{ '--column-count': people.length } as CSSProperties}>
+            {people.map(p => {
+              const stats = allStats.find(s => s.personId === p.id);
+              const columnBringing = activeCategory.items.filter(item => getStatus(item, p.id) !== 'not-bringing');
+              const columnSkipped = activeCategory.items.filter(item => getStatus(item, p.id) === 'not-bringing');
+              const complete = stats && stats.totalCount > 0 && stats.packedCount === stats.totalCount;
+              return (
+                <section key={p.id} className={`pk-column${complete ? ' complete' : ''}`} aria-label={`${p.name}'s list`}>
+                  <header className="pk-column-head">
+                    <span className="pk-avatar" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || '?'}</span>
+                    <h3>{p.name || 'Unnamed'}{currentUserId && p.userId === currentUserId ? ' (you)' : ''}</h3>
+                    {stats && (
+                      <span className="pk-person-count">
+                        {stats.totalCount === 0 ? 'Nothing' : complete ? 'All packed' : `${stats.packedCount}/${stats.totalCount}`}
+                      </span>
+                    )}
+                  </header>
+                  {stats && stats.totalCount > 0 && (
+                    <div className="pk-progress" aria-hidden="true">
+                      <span style={{ width: `${stats.packedPercent}%` }} />
+                    </div>
+                  )}
+                  {stats && stats.plannedWeightOz > 0 && (
+                    <p className="pk-column-weight">{formatWeight(stats.plannedWeightOz)}</p>
+                  )}
+                  {columnBringing.length > 0 ? (
+                    <ul className="pk-list">{columnBringing.map(item => renderRow(item, p, true))}</ul>
+                  ) : (
+                    <p className="pk-empty">
+                      {activeCategory.items.length === 0 ? 'This list is empty.' : `${p.name || 'They'} isn't bringing anything here.`}
+                    </p>
+                  )}
+                  {columnSkipped.length > 0 && (
+                    <section className="pk-section">
+                      <button type="button" className="pk-section-toggle" aria-expanded={showSkipped} onClick={() => setShowSkipped(v => !v)}>
+                        <span aria-hidden="true">{showSkipped ? '▾' : '▸'}</span> Not bringing ({columnSkipped.length})
+                      </button>
+                      {showSkipped && <ul className="pk-list">{columnSkipped.map(item => renderRow(item, p, true))}</ul>}
+                    </section>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        ) : <>
         {(pinSwitcher || (person && personStats && personStats.totalCount > 0)) && (
           <div
             ref={switcherRef}
@@ -334,7 +411,7 @@ export function PackingListTab({
         )}
 
         {bringing.length > 0 ? (
-          <ul className="pk-list">{bringing.map(renderRow)}</ul>
+          <ul className="pk-list">{bringing.map(item => renderRow(item, person))}</ul>
         ) : (
           <p className="pk-empty">
             {activeCategory.items.length === 0
@@ -348,9 +425,10 @@ export function PackingListTab({
             <button type="button" className="pk-section-toggle" aria-expanded={showSkipped} onClick={() => setShowSkipped(v => !v)}>
               <span aria-hidden="true">{showSkipped ? '▾' : '▸'}</span> Not bringing ({skipped.length})
             </button>
-            {showSkipped && <ul className="pk-list">{skipped.map(renderRow)}</ul>}
+            {showSkipped && <ul className="pk-list">{skipped.map(item => renderRow(item, person))}</ul>}
           </section>
         )}
+        </>}
       </div>
 
       {!openItem && !addOpen && (
@@ -364,8 +442,8 @@ export function PackingListTab({
       {addOpen && (
         <AddItemSheet
           listName={activeCategory.name}
-          person={person}
-          showPersonName={people.length > 1}
+          person={columns ? undefined : person}
+          showPersonName={people.length > 1 && !columns}
           gearCloset={gearCloset}
           onAdd={(name, options) => addItem(activeCategory.id, name, options)}
           onClose={() => setAddOpen(false)}
@@ -396,6 +474,23 @@ export function PackingListTab({
       )}
     </div>
   );
+}
+
+const LAYOUT_KEY = 'packing-layout';
+const WIDE_QUERY = '(min-width: 900px)';
+
+/** True while the window is wide enough for side-by-side columns. */
+function useIsWide() {
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && Boolean(window.matchMedia?.(WIDE_QUERY).matches));
+  useEffect(() => {
+    const query = window.matchMedia?.(WIDE_QUERY);
+    if (!query) return;
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return wide;
 }
 
 interface StatusStripProps {

@@ -207,6 +207,129 @@
   transition: width 0.3s ease;
 }
 
+/* List / Side by side toggle (wide screens with 2+ packers) */
+.pk-layout-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--white);
+}
+
+.pk-layout-toggle button {
+  min-height: 32px;
+  padding: 0.25rem 0.85rem;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pk-layout-toggle button:hover {
+  filter: none;
+  color: var(--text-color);
+}
+
+.pk-layout-toggle button.selected {
+  background: #1e293b;
+  color: #fff;
+}
+
+/* Side by side: one column per packer */
+.pk-view.columns {
+  max-width: none;
+}
+
+.pk-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--column-count), minmax(320px, 1fr));
+  gap: 0.85rem;
+  align-items: start;
+  overflow-x: auto;
+  padding: 0.25rem 1rem 1rem;
+}
+
+.pk-column {
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.85rem 0.25rem 0.4rem;
+  border: 1px solid var(--pk-muted-line);
+  border-radius: 12px;
+  background: var(--white);
+}
+
+.pk-column.complete {
+  border-color: #bbf7d0;
+}
+
+.pk-column-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.75rem;
+}
+
+.pk-column-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pk-column .pk-progress {
+  margin: 0 0.75rem;
+}
+
+.pk-column-weight {
+  margin: 0;
+  padding: 0 0.75rem;
+  font-size: 0.8rem;
+  color: var(--muted-text);
+}
+
+.pk-column .pk-list {
+  padding: 0 0.25rem;
+}
+
+/* Narrow columns: name on top, status strip underneath */
+.pk-column .pk-row {
+  padding: 0.1rem 0.5rem 0.45rem;
+}
+
+.pk-column .pk-row-main {
+  flex-basis: 100%;
+  padding: 0.5rem 0.25rem 0.1rem;
+}
+
+.pk-column .pk-strip {
+  flex: 1;
+}
+
+.pk-column .pk-strip > .pk-strip-btn,
+.pk-column .pk-strip-more {
+  flex: 1;
+}
+
+.pk-column .pk-strip-more .pk-strip-btn {
+  width: 100%;
+}
+
+.pk-column .pk-strip-btn {
+  padding: 0.35rem 0.3rem;
+}
+
+.pk-column .pk-empty {
+  padding: 0.5rem 0.75rem;
+}
+
 /* Item rows */
 .pk-list {
   list-style: none;
