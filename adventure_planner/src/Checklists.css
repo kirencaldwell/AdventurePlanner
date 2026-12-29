@@ -186,6 +186,51 @@
   border-top: 1px solid #eef1ec;
 }
 
+.checklist-editor-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  color: #5b6660;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.checklist-editor-progress-bar {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #eef1ec;
+}
+
+.checklist-editor-progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2f7a52;
+  transition: width 0.2s;
+}
+
+.checklist-uncheck-all {
+  font-size: 0.9rem;
+}
+
+/* The tap area is the whole 40px square; the box itself is 22px. */
+.checklist-edit-check {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 9px 6px 9px 4px;
+  accent-color: #2f7a52;
+  cursor: pointer;
+}
+
+.checklist-edit-item.checked textarea {
+  color: #8a948e;
+  text-decoration: line-through;
+}
+
 .checklist-edit-items.is-dragging {
   user-select: none;
 }

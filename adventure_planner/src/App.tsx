@@ -587,8 +587,10 @@ function App() {
           setTrips(mappedTrips);
           setAccessDeniedTrip(null);
 
+          // Only a trip page needs its trip; other pages (Checklists, Gear
+          // Closet...) stay put on reload.
           const tripStillExists = currentTripId ? mappedTrips.some(trip => trip.id === currentTripId) : false;
-          if (!tripStillExists) {
+          if (!tripStillExists && (view === 'trip-detail' || currentTripId)) {
             setCurrentTripId(null);
             setView('dashboard');
             setActiveTab('trip');

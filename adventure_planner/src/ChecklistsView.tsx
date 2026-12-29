@@ -141,7 +141,9 @@ export function ChecklistsView({
                 <button type="button" className="checklist-card" onClick={() => onSelect(checklist.id)}>
                   <span className="checklist-card-name">{checklist.name || 'Untitled checklist'}</span>
                   <span className="checklist-card-meta">
-                    {checklist.items.length} {checklist.items.length === 1 ? 'item' : 'items'}
+                    {checklist.items.some(item => item.checked)
+                      ? <>{checklist.items.filter(item => item.checked).length} of {checklist.items.length} done</>
+                      : <>{checklist.items.length} {checklist.items.length === 1 ? 'item' : 'items'}</>}
                     {used.length > 0 && <> · on {used.length} {used.length === 1 ? 'trip' : 'trips'}</>}
                   </span>
                   {checklist.items.length > 0 && (
@@ -207,6 +209,8 @@ function ChecklistEditor({
       setFocusItemId(null);
     }
   }, [focusItemId, checklist.items]);
+
+  const doneCount = checklist.items.filter(item => item.checked).length;
 
   const setItems = (change: (items: ChecklistItem[]) => ChecklistItem[]) =>
     onChange(current => ({ ...current, items: change(current.items) }));
@@ -287,6 +291,24 @@ function ChecklistEditor({
         }}
       />
 
+      {checklist.items.length > 0 && (
+        <div className="checklist-editor-progress">
+          <span className="checklist-editor-progress-text">
+            {doneCount} of {checklist.items.length} done
+          </span>
+          <span className="checklist-editor-progress-bar" aria-hidden="true">
+            <span style={{ width: `${(doneCount / checklist.items.length) * 100}%` }} />
+          </span>
+          {doneCount > 0 && (
+            <button
+              type="button"
+              className="link-btn checklist-uncheck-all"
+              onClick={() => setItems(items => items.map(item => ({ id: item.id, text: item.text })))}
+            >Uncheck all</button>
+          )}
+        </div>
+      )}
+
       <ol
         className={`checklist-edit-items ${draggedId ? 'is-dragging' : ''}`}
         ref={listRef}
@@ -299,7 +321,7 @@ function ChecklistEditor({
           <li
             key={item.id}
             data-item-id={item.id}
-            className={`checklist-edit-item ${draggedId === item.id ? 'dragging' : ''}`}
+            className={`checklist-edit-item ${draggedId === item.id ? 'dragging' : ''} ${item.checked ? 'checked' : ''}`}
           >
             <button
               type="button"
@@ -324,6 +346,19 @@ function ChecklistEditor({
                 ))}
               </svg>
             </button>
+            <input
+              type="checkbox"
+              className="checklist-edit-check"
+              checked={Boolean(item.checked)}
+              aria-label={`Done: ${item.text || 'item'}`}
+              onChange={event => {
+                const checked = event.target.checked;
+                setItems(items => items.map(entry => {
+                  if (entry.id !== item.id) return entry;
+                  return checked ? { id: entry.id, text: entry.text, checked: true } : { id: entry.id, text: entry.text };
+                }));
+              }}
+            />
             <textarea
               ref={element => {
                 if (element) {
@@ -394,7 +429,7 @@ function ChecklistEditor({
               ))}
             </ul>
           )}
-          <p className="checklists-muted">Changes here show on every linked trip.</p>
+          <p className="checklists-muted">Item changes show on every linked trip. Ticks here are for this list on its own; each trip keeps its own ticks in its Checklists tab.</p>
         </div>
         <button type="button" className="checklist-delete-btn" onClick={onDelete}>Delete checklist</button>
       </section>
