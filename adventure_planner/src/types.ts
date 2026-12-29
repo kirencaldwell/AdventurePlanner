@@ -110,6 +110,8 @@ export interface Trip {
 export interface ChecklistItem {
   id: string;
   text: string;
+  /** Ticked on the Checklists page itself. Trips keep their own ticks. */
+  checked?: boolean;
 }
 
 // A reusable checklist from the Checklists page. Trips link to it and keep

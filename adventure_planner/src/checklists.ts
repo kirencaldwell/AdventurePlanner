@@ -16,8 +16,12 @@ export const isMissingChecklistTables = (error: { code?: string; message?: strin
 const toItems = (value: unknown): ChecklistItem[] =>
   Array.isArray(value)
     ? value
-        .filter((item): item is { id: unknown; text?: unknown } => Boolean(item) && typeof item === 'object')
-        .map(item => ({ id: String(item.id), text: typeof item.text === 'string' ? item.text : '' }))
+        .filter((item): item is { id: unknown; text?: unknown; checked?: unknown } => Boolean(item) && typeof item === 'object')
+        .map(item => ({
+          id: String(item.id),
+          text: typeof item.text === 'string' ? item.text : '',
+          ...(item.checked === true ? { checked: true } : {}),
+        }))
     : [];
 
 export const toChecklist = (row: Record<string, unknown>): Checklist => ({
@@ -61,7 +65,7 @@ export async function saveChecklist(checklist: Checklist) {
     user_id: checklist.userId,
     name: checklist.name.trim() || 'Untitled checklist',
     description: checklist.description?.trim() || null,
-    items: checklist.items.map(item => ({ id: item.id, text: item.text })),
+    items: checklist.items.map(item => (item.checked ? { id: item.id, text: item.text, checked: true } : { id: item.id, text: item.text })),
     last_modified: checklist.lastModified,
   });
   return { error };
