@@ -7,8 +7,10 @@
 // - Built files (assets/*, hashed names), icons: saved on first use.
 // - Google Fonts: saved copy first, refreshed in the background.
 
-const CACHE = 'adventure-planner-app-v1';
-const NAVIGATION_TIMEOUT_MS = 4000;
+// v2: v1 could store an HTML page in place of a missing script (blank screen).
+const CACHE = 'adventure-planner-app-v2';
+const NAVIGATION_TIMEOUT_MS = 8000;
+const PREVIOUS_INDEX_URL = new URL('./__previous-index.html', self.registration.scope).href;
 const scopeUrl = new URL(self.registration.scope);
 const INDEX_URL = new URL('./', scopeUrl).href;
 
@@ -18,22 +20,39 @@ const assetUrls = html =>
     .map(match => new URL(match[1], scopeUrl).href)
     .filter(url => url.startsWith(scopeUrl.origin) && /\/assets\//.test(url));
 
+// A real script or stylesheet, not the app page that the host sends back
+// for a file that no longer exists.
+const isAssetResponse = response =>
+  response.ok && !(response.headers.get('content-type') || '').includes('text/html');
+
 async function cacheIndexAndAssets(response) {
   const cache = await caches.open(CACHE);
   const html = await response.clone().text();
-  await cache.put(INDEX_URL, response.clone());
   const urls = assetUrls(html);
-  await Promise.all(urls.map(async url => {
-    if (await cache.match(url)) return;
+  // Save the new build's files before switching the saved page to it, so the
+  // saved page never points at files that aren't saved.
+  const saved = await Promise.all(urls.map(async url => {
+    const cached = await cache.match(url);
+    if (cached && isAssetResponse(cached)) return true;
     try {
-      const assetResponse = await fetch(url);
-      if (assetResponse.ok) await cache.put(url, assetResponse);
+      const assetResponse = await fetch(url, { cache: 'no-store' });
+      if (!isAssetResponse(assetResponse)) return false;
+      await cache.put(url, assetResponse);
+      return true;
     } catch {
-      // Saved next time.
+      return false;
     }
   }));
-  // Drop the scripts and styles of older builds.
-  const keep = new Set(urls);
+  if (saved.includes(false)) return; // Try again on the next visit.
+  const previous = await cache.match(INDEX_URL);
+  const previousHtml = previous ? await previous.text() : '';
+  if (previousHtml && previousHtml !== html) {
+    await cache.put(PREVIOUS_INDEX_URL, new Response(previousHtml, { headers: { 'content-type': 'text/html' } }));
+  }
+  await cache.put(INDEX_URL, response.clone());
+  // Keep the files of this build and the one before it (a page that is still
+  // open may need them); drop older ones.
+  const keep = new Set([...urls, ...assetUrls(previousHtml === html ? '' : previousHtml)]);
   for (const request of await cache.keys()) {
     if (/\/assets\/.+\.(js|css)$/.test(request.url) && !keep.has(request.url)) await cache.delete(request);
   }
@@ -82,9 +101,9 @@ async function handleNavigation(event) {
 
 async function cacheFirst(request) {
   const cached = await caches.match(request);
-  if (cached) return cached;
+  if (cached && isAssetResponse(cached)) return cached;
   const response = await fetch(request);
-  if (response.ok || response.type === 'opaque') {
+  if (isAssetResponse(response)) {
     const cache = await caches.open(CACHE);
     await cache.put(request, response.clone());
   }

@@ -9,3 +9,28 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+
+/* Shown instead of a blank page if the app crashes (ErrorBoundary) or its
+   files fail to load (index.html). */
+.app-crash {
+  max-width: 560px;
+  margin: 15vh auto 0;
+  padding: 1.5rem;
+  color: #1c2421;
+  font-family: Inter, system-ui, sans-serif;
+}
+.app-crash h1 { margin: 0 0 0.5rem; font-size: 1.5rem; }
+.app-crash p { margin: 0 0 1rem; color: #5b6660; line-height: 1.5; }
+.app-crash-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+.app-crash button {
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 10px;
+  background: #16a34a;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+}
+.app-crash button.secondary { background: #e8ece9; color: #1c2421; }
+.app-crash pre { overflow: auto; font-size: 0.75rem; white-space: pre-wrap; }

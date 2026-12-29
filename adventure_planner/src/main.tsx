@@ -4,14 +4,17 @@ import './index.css'
 import App from './App.tsx'
 import { DialogHost } from './DialogHost.tsx'
 import { SyncStatusPill } from './SyncStatusPill.tsx'
+import { ErrorBoundary } from './ErrorBoundary.tsx'
 
 console.log('AdventurePlanner initialized with Google Social Login');
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
-    <DialogHost />
-    <SyncStatusPill />
+    <ErrorBoundary>
+      <App />
+      <DialogHost />
+      <SyncStatusPill />
+    </ErrorBoundary>
   </StrictMode>,
 )
 

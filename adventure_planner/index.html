@@ -8,10 +8,37 @@
     <meta name="theme-color" content="#0f172a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>packing_list</title>
+    <title>Adventure Planner</title>
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // If the app's files fail to load (for example a stale saved copy),
+      // offer a way out instead of leaving a blank page.
+      setTimeout(function () {
+        var root = document.getElementById('root');
+        if (!root || root.childNodes.length > 0) return;
+        root.innerHTML = '<div class="app-crash" role="alert" style="max-width:560px;margin:15vh auto 0;padding:24px;font-family:system-ui,sans-serif;color:#1c2421">'
+          + '<h1 style="font-size:24px;margin:0 0 8px">Adventure Planner didn\'t load</h1>'
+          + '<p style="color:#5b6660;line-height:1.5">Your trips and unsynced changes are still saved on this device.</p>'
+          + '<button id="ap-reset" style="min-height:44px;padding:0 16px;border:0;border-radius:10px;background:#16a34a;color:#fff;font:inherit;font-weight:600">Reset app files and reload</button></div>';
+        document.getElementById('ap-reset').onclick = function () {
+          var done = function () { location.reload(); };
+          var work = [];
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            work.push(navigator.serviceWorker.getRegistrations().then(function (list) {
+              return Promise.all(list.map(function (r) { return r.unregister(); }));
+            }));
+          }
+          if (window.caches) {
+            work.push(caches.keys().then(function (keys) {
+              return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+            }));
+          }
+          Promise.all(work).then(done, done);
+        };
+      }, 10000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
