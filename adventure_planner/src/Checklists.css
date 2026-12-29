@@ -1097,3 +1097,127 @@
     flex: 1;
   }
 }
+
+/* Trip tab: side-by-side columns, one per person (wide screens) */
+.trip-checklists.columns {
+  max-width: none;
+}
+
+.checklist-layout-toggle {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid #d6dcd7;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.checklist-layout-toggle button {
+  min-height: 34px;
+  padding: 0.25rem 0.85rem;
+  border-radius: 999px;
+  background: transparent;
+  color: #3b4641;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.checklist-layout-toggle button.selected {
+  background: #1c2421;
+  color: #fff;
+}
+
+.checklist-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--column-count), minmax(260px, 1fr));
+  gap: 0.85rem;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+}
+
+.checklist-column {
+  min-width: 0;
+  padding: 0.9rem 1rem 0.6rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.checklist-column.complete {
+  border-color: #b9dcc6;
+}
+
+.checklist-column.nobody {
+  border-style: dashed;
+  background: #fafbf9;
+}
+
+.checklist-column-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.checklist-column-header h3 {
+  margin: 0;
+  overflow: hidden;
+  color: #1c2421;
+  font-size: 1.05rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checklist-column.complete .trip-checklist-count {
+  color: #2f7a52;
+}
+
+.checklist-column-checklist {
+  margin: 0.9rem 0 0.1rem;
+  color: #1c2421;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.checklist-column-phase {
+  margin: 0.45rem 0 0;
+  color: #5b6660;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.checklist-column .trip-checklist-items label {
+  min-height: 42px;
+  font-size: 0.95rem;
+}
+
+.checklist-column .trip-checklist-row.next {
+  margin: 0 -0.5rem;
+  padding: 0 0.5rem;
+  border-radius: 8px;
+  background: #eef6f0;
+}
+
+.checklist-column .trip-checklist-row.next + li,
+.checklist-column .trip-checklist-row.next {
+  border-top-color: transparent;
+}
+
+.checklist-column .trip-checklist-who {
+  max-width: 45%;
+  font-size: 0.75rem;
+}
+
+.checklist-column .trip-checklist-who.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: #a7b0aa;
+  opacity: 0;
+}
+
+.checklist-column .trip-checklist-row:hover .trip-checklist-who.quiet,
+.checklist-column .trip-checklist-who.quiet:focus-visible {
+  opacity: 1;
+}
