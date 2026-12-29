@@ -6,7 +6,14 @@ import { getCachedChecklistLinks } from './checklistOffline';
 import { confirmDialog, promptDialog } from './dialogs';
 import { generateId } from './tripUtils';
 import type { Checklist, ChecklistItem, Trip } from './types';
+import { ChecklistAssigneePicker } from './ChecklistAssigneePicker';
 import type { ChecklistsStatus } from './useChecklists';
+
+const withoutKeys = (item: ChecklistItem, ...keys: (keyof ChecklistItem)[]): ChecklistItem => {
+  const copy = { ...item };
+  keys.forEach(key => { delete copy[key]; });
+  return copy;
+};
 
 interface ChecklistsViewProps {
   checklists: Checklist[];
@@ -136,20 +143,21 @@ export function ChecklistsView({
         <ul className="checklist-cards">
           {[...checklists].sort((a, b) => a.name.localeCompare(b.name)).map(checklist => {
             const used = linkedTrips(checklist.id);
+            const steps = checklist.items.filter(item => !item.heading);
             return (
               <li key={checklist.id}>
                 <button type="button" className="checklist-card" onClick={() => onSelect(checklist.id)}>
                   <span className="checklist-card-name">{checklist.name || 'Untitled checklist'}</span>
                   <span className="checklist-card-meta">
-                    {checklist.items.some(item => item.checked)
-                      ? <>{checklist.items.filter(item => item.checked).length} of {checklist.items.length} done</>
-                      : <>{checklist.items.length} {checklist.items.length === 1 ? 'item' : 'items'}</>}
+                    {steps.some(item => item.checked)
+                      ? <>{steps.filter(item => item.checked).length} of {steps.length} done</>
+                      : <>{steps.length} {steps.length === 1 ? 'item' : 'items'}</>}
                     {used.length > 0 && <> · on {used.length} {used.length === 1 ? 'trip' : 'trips'}</>}
                   </span>
-                  {checklist.items.length > 0 && (
+                  {steps.length > 0 && (
                     <span className="checklist-card-preview">
-                      {checklist.items.slice(0, 3).map(item => item.text).filter(Boolean).join(' · ')}
-                      {checklist.items.length > 3 && ' …'}
+                      {steps.slice(0, 3).map(item => item.text).filter(Boolean).join(' · ')}
+                      {steps.length > 3 && ' …'}
                     </span>
                   )}
                 </button>
@@ -178,6 +186,7 @@ function ChecklistEditor({
   const [newItemText, setNewItemText] = useState('');
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [assigningId, setAssigningId] = useState<string | null>(null);
   const itemRefs = useRef(new Map<string, HTMLTextAreaElement>());
   const newItemRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -210,15 +219,30 @@ function ChecklistEditor({
     }
   }, [focusItemId, checklist.items]);
 
-  const doneCount = checklist.items.filter(item => item.checked).length;
+  const steps = checklist.items.filter(item => !item.heading);
+  const doneCount = steps.filter(item => item.checked).length;
+  const assigning = checklist.items.find(item => item.id === assigningId) ?? null;
+
+  // Names to suggest when assigning: people on linked trips, and the names
+  // and roles already used in this checklist.
+  const suggestedNames = (() => {
+    const names = new Map<string, string>();
+    const add = (name: string) => {
+      const trimmed = name.trim();
+      if (trimmed && trimmed.toLowerCase() !== 'everyone' && !names.has(trimmed.toLowerCase())) names.set(trimmed.toLowerCase(), trimmed);
+    };
+    linkedTrips.forEach(trip => trip.people.forEach(person => add(person.name)));
+    checklist.items.forEach(item => item.assignees?.forEach(add));
+    return [...names.values()];
+  })();
 
   const setItems = (change: (items: ChecklistItem[]) => ChecklistItem[]) =>
     onChange(current => ({ ...current, items: change(current.items) }));
 
-  const addItem = () => {
+  const addItem = (heading = false) => {
     const text = newItemText.trim();
     if (!text) return;
-    setItems(items => [...items, { id: generateId(), text }]);
+    setItems(items => [...items, heading ? { id: generateId(), text, heading: true } : { id: generateId(), text }]);
     setNewItemText('');
   };
 
@@ -291,19 +315,19 @@ function ChecklistEditor({
         }}
       />
 
-      {checklist.items.length > 0 && (
+      {steps.length > 0 && (
         <div className="checklist-editor-progress">
           <span className="checklist-editor-progress-text">
-            {doneCount} of {checklist.items.length} done
+            {doneCount} of {steps.length} done
           </span>
           <span className="checklist-editor-progress-bar" aria-hidden="true">
-            <span style={{ width: `${(doneCount / checklist.items.length) * 100}%` }} />
+            <span style={{ width: `${(doneCount / steps.length) * 100}%` }} />
           </span>
           {doneCount > 0 && (
             <button
               type="button"
               className="link-btn checklist-uncheck-all"
-              onClick={() => setItems(items => items.map(item => ({ id: item.id, text: item.text })))}
+              onClick={() => setItems(items => items.map(item => withoutKeys(item, 'checked')))}
             >Uncheck all</button>
           )}
         </div>
@@ -321,7 +345,7 @@ function ChecklistEditor({
           <li
             key={item.id}
             data-item-id={item.id}
-            className={`checklist-edit-item ${draggedId === item.id ? 'dragging' : ''} ${item.checked ? 'checked' : ''}`}
+            className={`checklist-edit-item ${draggedId === item.id ? 'dragging' : ''} ${item.checked ? 'checked' : ''} ${item.heading ? 'is-heading' : ''}`}
           >
             <button
               type="button"
@@ -346,19 +370,25 @@ function ChecklistEditor({
                 ))}
               </svg>
             </button>
-            <input
-              type="checkbox"
-              className="checklist-edit-check"
-              checked={Boolean(item.checked)}
-              aria-label={`Done: ${item.text || 'item'}`}
-              onChange={event => {
-                const checked = event.target.checked;
-                setItems(items => items.map(entry => {
-                  if (entry.id !== item.id) return entry;
-                  return checked ? { id: entry.id, text: entry.text, checked: true } : { id: entry.id, text: entry.text };
-                }));
-              }}
-            />
+            {item.heading ? (
+              <span className="checklist-edit-phase-mark" aria-hidden="true">Phase</span>
+            ) : (
+              <input
+                type="checkbox"
+                className="checklist-edit-check"
+                checked={Boolean(item.checked)}
+                aria-label={`Done: ${item.text || 'item'}`}
+                onChange={event => {
+                  const checked = event.target.checked;
+                  setItems(items => items.map(entry => {
+                    if (entry.id !== item.id) return entry;
+                    const rest = withoutKeys(entry, 'checked');
+                    return checked ? { ...rest, checked: true } : rest;
+                  }));
+                }}
+              />
+            )}
+            <div className="checklist-edit-main">
             <textarea
               ref={element => {
                 if (element) {
@@ -370,8 +400,8 @@ function ChecklistEditor({
               }}
               rows={1}
               value={item.text}
-              aria-label={`Item ${index + 1}`}
-              placeholder="Item"
+              aria-label={item.heading ? `Phase ${index + 1}` : `Item ${index + 1}`}
+              placeholder={item.heading ? 'Phase, e.g. Before driving' : 'Item'}
               enterKeyHint="next"
               onChange={event => {
                 autoSize(event.target);
@@ -380,6 +410,21 @@ function ChecklistEditor({
               }}
               onKeyDown={event => handleItemKeyDown(event, item, index)}
             />
+            {!item.heading && (
+              <button
+                type="button"
+                className={`checklist-assignee-btn ${item.assignees?.length ? 'has-people' : ''}`}
+                onClick={() => setAssigningId(item.id)}
+                aria-label={`Who does “${item.text || 'item'}”`}
+              >
+                {item.assignees?.length
+                  ? <>{item.assignees.join(', ')}{item.assignees.length > 1 || item.assignees.some(name => name.toLowerCase() === 'everyone')
+                      ? <span className="checklist-assignee-mode"> · {item.mode === 'any' ? 'any one' : 'each'}</span>
+                      : null}</>
+                  : '+ Who'}
+              </button>
+            )}
+            </div>
             <button
               type="button"
               className="checklist-icon-btn checklist-remove-btn"
@@ -411,7 +456,38 @@ function ChecklistEditor({
           onChange={event => setNewItemText(event.target.value)}
         />
         <button type="submit" className="new-trip-btn" disabled={!newItemText.trim()}>Add</button>
+        <button
+          type="button"
+          className="checklist-add-phase-btn"
+          disabled={!newItemText.trim()}
+          onClick={() => addItem(true)}
+          title="Add as a phase heading, like “Before driving”"
+        >Add as phase</button>
       </form>
+      <p className="checklists-muted checklist-editor-hint">
+        Tap <strong>+ Who</strong> to say who does a step, by name or by a role like “Adult 1” that each trip fills in.
+        Phases group steps, so everyone finishes a phase before the next one.
+      </p>
+
+      {assigning && (
+        <ChecklistAssigneePicker
+          item={assigning}
+          suggestions={suggestedNames}
+          onClose={() => setAssigningId(null)}
+          onSave={(assignees, mode) => {
+            setItems(items => items.map(entry => {
+              if (entry.id !== assigning.id) return entry;
+              const rest = withoutKeys(entry, 'assignees', 'mode');
+              return {
+                ...rest,
+                ...(assignees.length ? { assignees } : {}),
+                ...(mode === 'any' ? { mode } : {}),
+              };
+            }));
+            setAssigningId(null);
+          }}
+        />
+      )}
 
       <section className="checklist-editor-footer">
         <div>

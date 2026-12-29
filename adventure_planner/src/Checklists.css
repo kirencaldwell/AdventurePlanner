@@ -643,3 +643,457 @@
     opacity: 1;
   }
 }
+
+/* ---------- Phases and who does what ---------- */
+
+/* Editor */
+.checklist-edit-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.checklist-edit-main textarea {
+  width: 100%;
+}
+
+.checklist-edit-item.is-heading {
+  margin-top: 0.6rem;
+  background: #f6f8f5;
+}
+
+.checklist-edit-item.is-heading textarea {
+  font-weight: 700;
+  font-size: 1.02rem;
+  color: #1c2421;
+}
+
+.checklist-edit-phase-mark {
+  flex-shrink: 0;
+  align-self: center;
+  margin: 0 4px;
+  padding: 0.1rem 0.4rem;
+  border-radius: 6px;
+  background: #e3efe7;
+  color: #2f7a52;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.checklist-assignee-btn {
+  align-self: flex-start;
+  margin: -0.15rem 0 0.25rem 0.5rem;
+  padding: 0.15rem 0.55rem;
+  border: 1px dashed #cdd5cf;
+  border-radius: 999px;
+  background: transparent;
+  color: #8a948e;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.checklist-assignee-btn.has-people {
+  border: 1px solid #b9dcc6;
+  background: #eef6f0;
+  color: #24603f;
+}
+
+.checklist-assignee-mode {
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.checklist-add-phase-btn {
+  min-height: 44px;
+  padding: 0 0.8rem;
+  border: 1px solid #d6dcd7;
+  border-radius: 10px;
+  background: #fff;
+  color: #2f7a52;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.checklist-add-phase-btn:disabled {
+  color: #a7b0aa;
+}
+
+.checklist-editor-hint {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+}
+
+/* Assignee dialogs */
+.assignee-picker {
+  width: min(460px, 100%);
+  max-height: min(86vh, 680px);
+  overflow-y: auto;
+}
+
+.assignee-picker-item {
+  font-weight: 600;
+}
+
+.assignee-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.assignee-chip {
+  min-height: 40px;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #d6dcd7;
+  border-radius: 999px;
+  background: #fff;
+  color: #1c2421;
+  font-weight: 600;
+}
+
+.assignee-chip.selected {
+  border-color: #2f7a52;
+  background: #2f7a52;
+  color: #fff;
+}
+
+.assignee-add {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.assignee-add input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid #d6dcd7;
+  border-radius: 10px;
+  font: inherit;
+}
+
+.assignee-picker-help {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+}
+
+.assignee-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 10px;
+}
+
+.assignee-mode legend {
+  padding: 0 0.25rem;
+  color: #5b6660;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.assignee-mode label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.assignee-mode input {
+  margin-top: 0.2rem;
+  accent-color: #2f7a52;
+}
+
+/* Trip tab: whose steps, roles, next steps */
+.checklist-people-bar {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.checklist-people-bar button {
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid #d6dcd7;
+  border-radius: 999px;
+  background: #fff;
+  color: #1c2421;
+  font-weight: 600;
+}
+
+.checklist-people-bar button.selected {
+  border-color: #1c2421;
+  background: #1c2421;
+  color: #fff;
+}
+
+.checklist-roles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #f0dfb0;
+  border-radius: 12px;
+  background: #fffaf0;
+}
+
+.checklist-roles-label {
+  color: #7a5b12;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.checklist-role {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.checklist-role select {
+  min-height: 34px;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid #d6dcd7;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-weight: 500;
+}
+
+.checklist-role.unset select {
+  border-color: #e0b44c;
+}
+
+.checklist-next {
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #b9dcc6;
+  border-radius: 14px;
+  background: #f3f9f5;
+}
+
+.checklist-next-label {
+  display: block;
+  margin-bottom: 0.3rem;
+  color: #2f7a52;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.checklist-next-step {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.checklist-next-step input {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  accent-color: #2f7a52;
+}
+
+.checklist-next-step span {
+  display: flex;
+  flex-direction: column;
+}
+
+.checklist-next-step strong {
+  color: #1c2421;
+  font-size: 1.08rem;
+}
+
+.checklist-next-step small,
+.checklist-next-others small {
+  color: #5b6660;
+  font-size: 0.8rem;
+}
+
+.checklist-next-done {
+  margin: 0.25rem 0;
+  font-weight: 600;
+}
+
+.checklist-next-others {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist-next-mine + .checklist-next-others {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid #d5e8db;
+}
+
+.checklist-next-others li {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  font-size: 0.92rem;
+}
+
+.checklist-next-others li small {
+  grid-column: 2;
+}
+
+.checklist-next-person {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #5b6660;
+  font-weight: 700;
+}
+
+.checklist-next-text {
+  color: #1c2421;
+}
+
+/* Trip tab: phases and rows */
+.trip-checklist-phase + .trip-checklist-phase {
+  margin-top: 0.4rem;
+}
+
+.trip-checklist-phase-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+  margin: 0.75rem 0 0;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid #e3e6e1;
+  color: #1c2421;
+  font-size: 0.95rem;
+}
+
+.trip-checklist-phase-count {
+  display: flex;
+  gap: 0.6rem;
+  color: #5b6660;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.trip-checklist-phase-count .done {
+  color: #2f7a52;
+}
+
+.trip-checklist-items .trip-checklist-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.trip-checklist-row > label,
+.trip-checklist-per-person {
+  flex: 1;
+  min-width: 0;
+}
+
+.trip-checklist-per-person {
+  padding: 0.5rem 0;
+}
+
+.trip-checklist-per-person-text.checked {
+  color: #8a948e;
+  text-decoration: line-through;
+}
+
+.trip-checklist-person-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.trip-checklist-items label.trip-checklist-person-check {
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.15rem 0.65rem 0.15rem 0.45rem;
+  border: 1px solid #e3e6e1;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.trip-checklist-items label.trip-checklist-person-check.checked {
+  border-color: #b9dcc6;
+  background: #eef6f0;
+}
+
+.trip-checklist-items label.trip-checklist-person-check.checked span {
+  color: #24603f;
+  text-decoration: none;
+}
+
+.trip-checklist-who {
+  flex-shrink: 0;
+  max-width: 42%;
+  padding: 0.2rem 0.6rem;
+  overflow: hidden;
+  border: 1px solid #e3e6e1;
+  border-radius: 999px;
+  background: #f6f8f5;
+  color: #3b4641;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trip-checklist-who.empty {
+  border-style: dashed;
+  background: transparent;
+  color: #a7b0aa;
+}
+
+.trip-checklist-who.overridden {
+  border-color: #9cc9ac;
+}
+
+.trip-checklist-who-unset {
+  color: #9a6a00;
+}
+
+.trip-checklist-who-mode {
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+@media (max-width: 640px) {
+  .checklist-add-row {
+    flex-wrap: wrap;
+  }
+
+  .checklist-add-row input {
+    flex-basis: 100%;
+  }
+
+  .checklist-add-row .new-trip-btn,
+  .checklist-add-phase-btn {
+    flex: 1;
+  }
+}

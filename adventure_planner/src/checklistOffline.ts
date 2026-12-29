@@ -1,8 +1,17 @@
 // Offline support for trip checklists: a copy of each trip's linked
-// checklists and check marks, and a queue of the actions (ticks, links,
+// checklists, check marks and assignments, and a queue of the actions (ticks, assignments, roles, links,
 // unlinks, deletes) made while offline, sent in order once back online.
 
-import { deleteChecklist, linkChecklist, loadTripChecklistsForTrips, setChecklistItemsChecked, unlinkChecklist } from './checklists';
+import {
+  deleteChecklist,
+  linkChecklist,
+  loadTripChecklistsForTrips,
+  setChecklistItemsAssignees,
+  setChecklistItemsChecked,
+  setTripChecklistRole,
+  unlinkChecklist,
+} from './checklists';
+import { roleKey } from './checklistPeople';
 import { isNetworkError, isOnline, offlineGet, offlineKeys, offlineSet } from './offlineStore';
 import { reportPending } from './syncStatus';
 import { hasLiveSession } from './supabaseClient';
@@ -10,6 +19,8 @@ import type { Checklist, TripChecklist } from './types';
 
 export type ChecklistAction =
   | { type: 'check'; tripId: string; checklistId: string; itemIds: string[]; checked: boolean }
+  | { type: 'assign'; tripId: string; checklistId: string; itemIds: string[]; personIds: string[] | null }
+  | { type: 'role'; tripId: string; role: string; personId: string | null }
   | { type: 'link'; tripId: string; checklist: Checklist }
   | { type: 'unlink'; tripId: string; checklistId: string }
   | { type: 'delete-checklist'; checklistId: string };
@@ -70,10 +81,24 @@ function applyAction(links: TripChecklist[], action: ChecklistAction): TripCheck
         action.itemIds.forEach(id => (action.checked ? ids.add(id) : ids.delete(id)));
         return { ...link, checkedItemIds: [...ids] };
       });
+    case 'assign':
+      return links.map(link => {
+        if (link.checklist.id !== action.checklistId) return link;
+        const assignments = { ...(link.assignments ?? {}) };
+        action.itemIds.forEach(id => { if (action.personIds) assignments[id] = action.personIds; else delete assignments[id]; });
+        return { ...link, assignments };
+      });
+    case 'role':
+      return links.map(link => {
+        const roles = { ...(link.roles ?? {}) };
+        if (action.personId) roles[roleKey(action.role)] = action.personId;
+        else delete roles[roleKey(action.role)];
+        return { ...link, roles };
+      });
     case 'link':
       return links.some(link => link.checklist.id === action.checklist.id)
         ? links
-        : [...links, { checklist: action.checklist, checkedItemIds: [] }];
+        : [...links, { checklist: action.checklist, checkedItemIds: [], roles: links.find(link => link.roles)?.roles }];
     case 'unlink':
       return links.filter(link => link.checklist.id !== action.checklistId);
     case 'delete-checklist':
@@ -148,6 +173,12 @@ async function send(action: ChecklistAction): Promise<{ error: unknown; retryLat
       // No row back means the link isn't saved yet (or was removed elsewhere).
       return { error, retryLater: !error && !checkedItemIds };
     }
+    case 'assign': {
+      const { assignments, error } = await setChecklistItemsAssignees(action.tripId, action.checklistId, action.itemIds, action.personIds);
+      return { error, retryLater: !error && !assignments };
+    }
+    case 'role':
+      return await setTripChecklistRole(action.tripId, action.role, action.personId);
     case 'link': {
       const { error } = await linkChecklist(action.tripId, action.checklist.id);
       // Already linked (from another device) counts as done.

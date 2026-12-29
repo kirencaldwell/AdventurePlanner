@@ -5,8 +5,14 @@
 
 import { supabase } from './supabaseClient';
 import type { Checklist, ChecklistItem, TripChecklist } from './types';
+import { normalizeChecklistItem, toAssignments, toRoles } from './checklistPeople';
 
 export const CHECKLISTS_MIGRATION = '20261228_add_checklists.sql';
+export const CHECKLIST_ASSIGNMENTS_MIGRATION = '20261229_add_checklist_assignments.sql';
+
+/** True when the error means the assignments migration hasn't been run yet. */
+export const isMissingAssignments = (error: { code?: string; message?: string } | null) =>
+  Boolean(error && (error.code === 'PGRST202' || error.code === '42883' || error.code === '42703'));
 
 /** True when the error means the checklist tables don't exist yet. */
 export const isMissingChecklistTables = (error: { code?: string; message?: string } | null) =>
@@ -16,12 +22,8 @@ export const isMissingChecklistTables = (error: { code?: string; message?: strin
 const toItems = (value: unknown): ChecklistItem[] =>
   Array.isArray(value)
     ? value
-        .filter((item): item is { id: unknown; text?: unknown; checked?: unknown } => Boolean(item) && typeof item === 'object')
-        .map(item => ({
-          id: String(item.id),
-          text: typeof item.text === 'string' ? item.text : '',
-          ...(item.checked === true ? { checked: true } : {}),
-        }))
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map(normalizeChecklistItem)
     : [];
 
 export const toChecklist = (row: Record<string, unknown>): Checklist => ({
@@ -65,7 +67,7 @@ export async function saveChecklist(checklist: Checklist) {
     user_id: checklist.userId,
     name: checklist.name.trim() || 'Untitled checklist',
     description: checklist.description?.trim() || null,
-    items: checklist.items.map(item => (item.checked ? { id: item.id, text: item.text, checked: true } : { id: item.id, text: item.text })),
+    items: checklist.items.map(item => normalizeChecklistItem({ ...item })),
     last_modified: checklist.lastModified,
   });
   return { error };
@@ -79,7 +81,7 @@ export async function deleteChecklist(id: string) {
 export async function loadTripChecklists(tripId: string) {
   const { data, error } = await supabase
     .from('trip_checklists')
-    .select('checklist_id, checked_item_ids, added_at, checklists(*)')
+    .select('*, checklists(*)')
     .eq('trip_id', tripId)
     .order('added_at', { ascending: true });
   const links: TripChecklist[] = (data ?? [])
@@ -87,6 +89,8 @@ export async function loadTripChecklists(tripId: string) {
     .map(row => ({
       checklist: toChecklist(row.checklists as unknown as Record<string, unknown>),
       checkedItemIds: Array.isArray(row.checked_item_ids) ? row.checked_item_ids : [],
+      assignments: toAssignments(row.assignments),
+      roles: toRoles(row.roles),
     }));
   return { links, error };
 }
@@ -98,7 +102,7 @@ export async function loadTripChecklistsForTrips(tripIds: string[]) {
   for (let start = 0; start < tripIds.length; start += 100) {
     const { data, error } = await supabase
       .from('trip_checklists')
-      .select('trip_id, checklist_id, checked_item_ids, added_at, checklists(*)')
+      .select('*, checklists(*)')
       .in('trip_id', tripIds.slice(start, start + 100))
       .order('added_at', { ascending: true });
     if (error) return { byTrip, error };
@@ -108,6 +112,8 @@ export async function loadTripChecklistsForTrips(tripIds: string[]) {
       list.push({
         checklist: toChecklist(row.checklists as unknown as Record<string, unknown>),
         checkedItemIds: Array.isArray(row.checked_item_ids) ? row.checked_item_ids : [],
+        assignments: toAssignments(row.assignments),
+        roles: toRoles(row.roles),
       });
       byTrip.set(row.trip_id, list);
     }
@@ -133,6 +139,27 @@ export async function setChecklistItemsChecked(tripId: string, checklistId: stri
     p_checked: checked,
   });
   return { checkedItemIds: Array.isArray(data) ? (data as string[]) : null, error };
+}
+
+/** Sets who does items on this trip, or goes back to the checklist's own assignees (null). */
+export async function setChecklistItemsAssignees(tripId: string, checklistId: string, itemIds: string[], personIds: string[] | null) {
+  const { data, error } = await supabase.rpc('set_trip_checklist_assignees', {
+    p_trip_id: tripId,
+    p_checklist_id: checklistId,
+    p_item_ids: itemIds,
+    p_person_ids: personIds,
+  });
+  return { assignments: data && typeof data === 'object' ? toAssignments(data) : null, error };
+}
+
+/** Says who plays a role on this trip (all its checklists), or clears it (null). */
+export async function setTripChecklistRole(tripId: string, role: string, personId: string | null) {
+  const { data, error } = await supabase.rpc('set_trip_checklist_role', {
+    p_trip_id: tripId,
+    p_role: role,
+    p_person_id: personId,
+  });
+  return { roles: data && typeof data === 'object' ? toRoles(data) : null, error };
 }
 
 /** Links the source trip's checklists to a new trip (copy or template use). */

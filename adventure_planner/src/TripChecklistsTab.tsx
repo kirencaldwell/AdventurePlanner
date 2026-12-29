@@ -1,13 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import './Checklists.css';
 import {
+  CHECKLIST_ASSIGNMENTS_MIGRATION,
   CHECKLISTS_MIGRATION,
+  isMissingAssignments,
   isMissingChecklistTables,
   linkChecklist,
   loadTripChecklists,
+  setChecklistItemsAssignees,
   setChecklistItemsChecked,
+  setTripChecklistRole,
   unlinkChecklist,
 } from './checklists';
+import {
+  isItemDone,
+  itemCheckIds,
+  personCheckId,
+  resolveItemPeople,
+  roleKey,
+  rolesInUse,
+  type ItemPeople,
+} from './checklistPeople';
 import {
   cacheTripChecklists,
   flushChecklistActions,
@@ -21,7 +34,7 @@ import {
 import { isNetworkError, isOnline } from './offlineStore';
 import { hasLiveSession } from './supabaseClient';
 import { confirmDialog, promptDialog } from './dialogs';
-import type { Checklist, Trip, TripChecklist } from './types';
+import type { Checklist, ChecklistItem, Person, Trip, TripChecklist } from './types';
 
 interface TripChecklistsTabProps {
   trip: Trip;
@@ -38,6 +51,23 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
   const [state, setState] = useState<'loading' | 'ready' | 'missing-tables' | 'error'>('loading');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [overriding, setOverriding] = useState<{ checklistId: string; item: ChecklistItem; resolved: ItemPeople } | null>(null);
+  // Whose steps to show: a person id, or '' for everyone. Remembered per trip
+  // on this device; starts on the signed-in user's own person.
+  const viewKey = `checklist-view:${trip.id}`;
+  const [viewPersonId, setViewPersonIdState] = useState<string>(() => {
+    try {
+      const stored = localStorage.getItem(viewKey);
+      if (stored !== null) return stored;
+    } catch { /* private mode */ }
+    return '';
+  });
+  const setViewPersonId = (id: string) => {
+    setViewPersonIdState(id);
+    try { localStorage.setItem(viewKey, id); } catch { /* private mode */ }
+  };
+  const people = trip.people;
+  const viewPerson = people.find(person => person.id === viewPersonId) ?? null;
 
   useEffect(() => {
     let cancelled = false;
@@ -95,6 +125,80 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
   const mine = new Map(myChecklists.map(checklist => [checklist.id, checklist]));
   const shown = links.map(link => ({ ...link, checklist: mine.get(link.checklist.id) ?? link.checklist }));
   const linkedIds = new Set(links.map(link => link.checklist.id));
+  const roles: Record<string, string> = Object.assign({}, ...links.map(link => link.roles ?? {}));
+  const openRoles = (() => {
+    const seen = new Map<string, string>();
+    shown.forEach(link => rolesInUse(link.checklist.items, people).forEach(role => {
+      if (!seen.has(roleKey(role))) seen.set(roleKey(role), role);
+    }));
+    return [...seen.values()];
+  })();
+
+  /** Every step on this trip, in order, with who does it. */
+  const steps = shown.flatMap(link => {
+    let phase = '';
+    return link.checklist.items.flatMap(item => {
+      if (item.heading) {
+        phase = item.text.trim();
+        return [];
+      }
+      return [{ link, item, phase, resolved: resolveItemPeople(item, people, roles, link.assignments) }];
+    });
+  });
+  const checkedSets = new Map(shown.map(link => [link.checklist.id, new Set(link.checkedItemIds)]));
+  const nextFor = (personId: string) => steps.find(step =>
+    step.resolved.personIds.includes(personId)
+    && !isItemDone(step.item, step.resolved, checkedSets.get(step.link.checklist.id)!, personId));
+  const usesAssignments = steps.some(step => step.resolved.personIds.length > 0 || step.resolved.unmatched.length > 0);
+
+  /** Sends an assignment or role change, queues it offline. Applies `local` right away. */
+  const sendPeopleChange = async (
+    action: ChecklistAction,
+    local: (links: TripChecklist[]) => TripChecklist[],
+    send: () => Promise<{ error: { code?: string; message: string } | null }>,
+  ) => {
+    const before = links;
+    setLinks(local);
+    if (!isOnline() || hasQueuedChecklistActions() || !await hasLiveSession()) {
+      queueChecklistAction(action);
+      void flushChecklistActions();
+      return;
+    }
+    const { error } = await send();
+    if (error && isNetworkError(error)) {
+      queueChecklistAction(action);
+      return;
+    }
+    if (error) {
+      console.error('Failed to save checklist assignment:', error);
+      setLinks(before);
+      showToast(isMissingAssignments(error)
+        ? `Assigning people needs a database update: run ${CHECKLIST_ASSIGNMENTS_MIGRATION} in Supabase.`
+        : `Couldn't save that: ${error.message}`);
+    }
+  };
+
+  const setAssignees = (checklistId: string, itemIds: string[], personIds: string[] | null) => sendPeopleChange(
+    { type: 'assign', tripId: trip.id, checklistId, itemIds, personIds },
+    previous => previous.map(link => {
+      if (link.checklist.id !== checklistId) return link;
+      const assignments = { ...(link.assignments ?? {}) };
+      itemIds.forEach(id => { if (personIds) assignments[id] = personIds; else delete assignments[id]; });
+      return { ...link, assignments };
+    }),
+    () => setChecklistItemsAssignees(trip.id, checklistId, itemIds, personIds),
+  );
+
+  const setRole = (role: string, personId: string | null) => sendPeopleChange(
+    { type: 'role', tripId: trip.id, role, personId },
+    previous => previous.map(link => {
+      const next = { ...(link.roles ?? {}) };
+      if (personId) next[roleKey(role)] = personId;
+      else delete next[roleKey(role)];
+      return { ...link, roles: next };
+    }),
+    () => setTripChecklistRole(trip.id, role, personId),
+  );
 
   const setChecked = async (checklistId: string, itemIds: string[], checked: boolean) => {
     const action: ChecklistAction = { type: 'check', tripId: trip.id, checklistId, itemIds, checked };
@@ -150,7 +254,7 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
       "Couldn't add the checklist",
     );
     if (!ok) return;
-    setLinks(previous => previous.some(entry => entry.checklist.id === checklist.id) ? previous : [...previous, { checklist, checkedItemIds: [] }]);
+    setLinks(previous => previous.some(entry => entry.checklist.id === checklist.id) ? previous : [...previous, { checklist, checkedItemIds: [], roles }]);
   };
 
   const unlink = async (checklist: Checklist) => {
@@ -181,7 +285,7 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
       "Couldn't add the checklist",
     );
     if (!ok) return;
-    setLinks(previous => [...previous, { checklist: created, checkedItemIds: [] }]);
+    setLinks(previous => [...previous, { checklist: created, checkedItemIds: [], roles }]);
     onEditChecklist(created.id);
   };
 
@@ -221,18 +325,81 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
           <button type="button" className="new-trip-btn" onClick={() => setPickerOpen(true)}>+ Link a checklist</button>
         </div>
       ) : (
+        <>
+          {people.length > 1 && usesAssignments && (
+            <div className="checklist-people-bar" role="group" aria-label="Whose steps to show">
+              <button type="button" className={!viewPerson ? 'selected' : ''} aria-pressed={!viewPerson} onClick={() => setViewPersonId('')}>Everyone</button>
+              {people.map(person => (
+                <button
+                  key={person.id}
+                  type="button"
+                  className={viewPerson?.id === person.id ? 'selected' : ''}
+                  aria-pressed={viewPerson?.id === person.id}
+                  onClick={() => setViewPersonId(person.id)}
+                >{person.name || 'Unnamed'}{person.userId === userId ? ' (you)' : ''}</button>
+              ))}
+            </div>
+          )}
+
+          {openRoles.length > 0 && (
+            <div className="checklist-roles">
+              <span className="checklist-roles-label">Roles on this {trip.isTemplate ? 'template' : 'trip'}</span>
+              {openRoles.map(role => (
+                <label key={roleKey(role)} className={`checklist-role ${roles[roleKey(role)] && people.some(p => p.id === roles[roleKey(role)]) ? '' : 'unset'}`}>
+                  <span>{role}</span>
+                  <select
+                    value={people.some(p => p.id === roles[roleKey(role)]) ? roles[roleKey(role)] : ''}
+                    onChange={event => void setRole(role, event.target.value || null)}
+                  >
+                    <option value="">Choose…</option>
+                    {people.map(person => <option key={person.id} value={person.id}>{person.name || 'Unnamed'}</option>)}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
+
+          {usesAssignments && people.length > 0 && (
+            <NextSteps
+              people={people}
+              viewPerson={viewPerson}
+              nextFor={nextFor}
+              onCheck={(checklistId, item, resolved, personId) =>
+                void setChecked(checklistId, [resolved.perPerson ? personCheckId(item.id, personId) : item.id], true)}
+            />
+          )}
+
         <div className="trip-checklist-list">
-          {shown.map(({ checklist, checkedItemIds }) => {
+          {shown.map(({ checklist, checkedItemIds, assignments }) => {
             const checked = new Set(checkedItemIds);
-            const done = checklist.items.filter(item => checked.has(item.id)).length;
-            const total = checklist.items.length;
+            const resolvedById = new Map(checklist.items.filter(item => !item.heading)
+              .map(item => [item.id, resolveItemPeople(item, people, roles, assignments)]));
+            const isShown = (item: ChecklistItem) => {
+              if (!viewPerson) return true;
+              const resolved = resolvedById.get(item.id)!;
+              return resolved.personIds.length === 0 ? resolved.unmatched.length === 0 : resolved.personIds.includes(viewPerson.id);
+            };
+            // Group into phases, hiding phases with nothing to show.
+            const groups: { heading: ChecklistItem | null; items: ChecklistItem[] }[] = [{ heading: null, items: [] }];
+            checklist.items.forEach(item => {
+              if (item.heading) groups.push({ heading: item, items: [] });
+              else if (isShown(item)) groups[groups.length - 1].items.push(item);
+            });
+            const visibleItems = groups.flatMap(group => group.items);
+            const doneOf = (items: ChecklistItem[], personId?: string) =>
+              items.filter(item => isItemDone(item, resolvedById.get(item.id)!, checked, personId)).length;
+            const done = doneOf(visibleItems, viewPerson?.id);
+            const total = visibleItems.length;
+            const allTotal = checklist.items.filter(item => !item.heading).length;
             const isMine = checklist.userId === userId;
+            const allCheckIds = checklist.items.filter(item => !item.heading)
+              .flatMap(item => itemCheckIds(item, resolvedById.get(item.id)!));
             return (
               <section key={checklist.id} className={`trip-checklist ${total > 0 && done === total ? 'complete' : ''}`}>
                 <header className="trip-checklist-header">
                   <div className="trip-checklist-title">
                     <h3>{checklist.name || 'Untitled checklist'}</h3>
-                    <span className="trip-checklist-count">{done} of {total}</span>
+                    <span className="trip-checklist-count">{done} of {total}{viewPerson ? ` for ${viewPerson.name || 'them'}` : ''}</span>
                   </div>
                   <div className="trip-checklist-menu">
                     <button
@@ -247,11 +414,17 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
                         {isMine && (
                           <button type="button" role="menuitem" onClick={() => onEditChecklist(checklist.id)}>Edit checklist</button>
                         )}
-                        {done > 0 && (
+                        {checkedItemIds.length > 0 && (
                           <button type="button" role="menuitem" onClick={() => {
                             setOpenMenuId(null);
-                            void setChecked(checklist.id, checkedItemIds, false);
+                            void setChecked(checklist.id, [...new Set([...checkedItemIds, ...allCheckIds])], false);
                           }}>Uncheck all</button>
+                        )}
+                        {assignments && Object.keys(assignments).length > 0 && (
+                          <button type="button" role="menuitem" onClick={() => {
+                            setOpenMenuId(null);
+                            void setAssignees(checklist.id, Object.keys(assignments), null);
+                          }}>Reset who does what</button>
                         )}
                         <button type="button" role="menuitem" className="danger-text" onClick={() => unlink(checklist)}>Remove from {trip.isTemplate ? 'template' : 'trip'}</button>
                       </div>
@@ -264,31 +437,62 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
                     <span style={{ width: `${(done / total) * 100}%` }} />
                   </div>
                 )}
-                {total === 0 ? (
+                {allTotal === 0 ? (
                   <p className="checklists-muted">
                     This checklist is empty.{' '}
                     {isMine && <button type="button" className="link-btn" onClick={() => onEditChecklist(checklist.id)}>Add items</button>}
                   </p>
+                ) : total === 0 ? (
+                  <p className="checklists-muted">Nothing here for {viewPerson?.name || 'them'}.</p>
                 ) : (
-                  <ul className="trip-checklist-items">
-                    {checklist.items.map(item => (
-                      <li key={item.id}>
-                        <label className={checked.has(item.id) ? 'checked' : ''}>
-                          <input
-                            type="checkbox"
-                            checked={checked.has(item.id)}
-                            onChange={event => void setChecked(checklist.id, [item.id], event.target.checked)}
+                  groups.filter(group => group.items.length > 0).map(group => (
+                    <div key={group.heading?.id ?? 'start'} className="trip-checklist-phase">
+                      {group.heading && (
+                        <h4 className="trip-checklist-phase-title">
+                          <span>{group.heading.text || 'Untitled phase'}</span>
+                          <PhaseProgress
+                            items={group.items}
+                            people={viewPerson ? [viewPerson] : people}
+                            resolvedById={resolvedById}
+                            checked={checked}
                           />
-                          <span>{item.text || 'Untitled item'}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
+                        </h4>
+                      )}
+                      <ul className="trip-checklist-items">
+                        {group.items.map(item => (
+                          <TripChecklistRow
+                            key={item.id}
+                            item={item}
+                            resolved={resolvedById.get(item.id)!}
+                            people={people}
+                            checked={checked}
+                            viewPersonId={viewPerson?.id}
+                            onCheck={(ids, value) => void setChecked(checklist.id, ids, value)}
+                            onAssign={() => setOverriding({ checklistId: checklist.id, item, resolved: resolvedById.get(item.id)! })}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  ))
                 )}
               </section>
             );
           })}
         </div>
+        </>
+      )}
+
+      {overriding && (
+        <TripAssigneePicker
+          item={overriding.item}
+          resolved={overriding.resolved}
+          people={people}
+          onClose={() => setOverriding(null)}
+          onSave={personIds => {
+            void setAssignees(overriding.checklistId, [overriding.item.id], personIds);
+            setOverriding(null);
+          }}
+        />
       )}
 
       {pickerOpen && (
@@ -350,6 +554,253 @@ function ChecklistPicker({
         <div className="app-dialog-actions">
           <button type="button" className="app-dialog-cancel" onClick={onClose}>Cancel</button>
           <button type="button" className="app-dialog-confirm" onClick={onCreate}>+ New checklist</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const firstName = (person: Person) => (person.name || 'Unnamed').trim().split(/\s+/)[0];
+
+interface NextStep {
+  link: TripChecklist;
+  item: ChecklistItem;
+  phase: string;
+  resolved: ItemPeople;
+}
+
+/** "Your next step" for the chosen person, and what everyone else is on. */
+function NextSteps({
+  people,
+  viewPerson,
+  nextFor,
+  onCheck,
+}: {
+  people: Person[];
+  viewPerson: Person | null;
+  nextFor: (personId: string) => NextStep | undefined;
+  onCheck: (checklistId: string, item: ChecklistItem, resolved: ItemPeople, personId: string) => void;
+}) {
+  const others = people.filter(person => person.id !== viewPerson?.id);
+  const mine = viewPerson ? nextFor(viewPerson.id) : undefined;
+  const where = (step: NextStep) => [step.link.checklist.name, step.phase].filter(Boolean).join(' · ');
+  return (
+    <section className="checklist-next" aria-label="Next steps">
+      {viewPerson && (
+        <div className="checklist-next-mine">
+          <span className="checklist-next-label">{firstName(viewPerson)}’s next step</span>
+          {mine ? (
+            <label className="checklist-next-step">
+              <input
+                type="checkbox"
+                checked={false}
+                onChange={() => onCheck(mine.link.checklist.id, mine.item, mine.resolved, viewPerson.id)}
+              />
+              <span>
+                <strong>{mine.item.text || 'Untitled item'}</strong>
+                <small>{where(mine)}</small>
+              </span>
+            </label>
+          ) : (
+            <p className="checklist-next-done">All done 🎉</p>
+          )}
+        </div>
+      )}
+      {!viewPerson && <span className="checklist-next-label">Next steps</span>}
+      {others.length > 0 && (
+        <ul className="checklist-next-others">
+          {others.map(person => {
+            const step = nextFor(person.id);
+            return (
+              <li key={person.id}>
+                <span className="checklist-next-person">{firstName(person)}</span>
+                <span className="checklist-next-text">{step ? step.item.text || 'Untitled item' : 'All done'}</span>
+                {step && <small>{where(step)}</small>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Per-person progress in one phase, e.g. "Kiren 2/3 · Sam 1/1". */
+function PhaseProgress({
+  items,
+  people,
+  resolvedById,
+  checked,
+}: {
+  items: ChecklistItem[];
+  people: Person[];
+  resolvedById: Map<string, ItemPeople>;
+  checked: Set<string>;
+}) {
+  const parts = people.map(person => {
+    const theirs = items.filter(item => resolvedById.get(item.id)!.personIds.includes(person.id));
+    const done = theirs.filter(item => isItemDone(item, resolvedById.get(item.id)!, checked, person.id)).length;
+    return { person, done, total: theirs.length };
+  }).filter(part => part.total > 0);
+  if (parts.length === 0) {
+    const done = items.filter(item => isItemDone(item, resolvedById.get(item.id)!, checked)).length;
+    return <span className="trip-checklist-phase-count">{done}/{items.length}</span>;
+  }
+  return (
+    <span className="trip-checklist-phase-count">
+      {parts.map(({ person, done, total }) => (
+        <span key={person.id} className={done === total ? 'done' : ''}>{firstName(person)} {done}/{total}</span>
+      ))}
+    </span>
+  );
+}
+
+function TripChecklistRow({
+  item,
+  resolved,
+  people,
+  checked,
+  viewPersonId,
+  onCheck,
+  onAssign,
+}: {
+  item: ChecklistItem;
+  resolved: ItemPeople;
+  people: Person[];
+  checked: Set<string>;
+  viewPersonId?: string;
+  onCheck: (ids: string[], checked: boolean) => void;
+  onAssign: () => void;
+}) {
+  const byId = new Map(people.map(person => [person.id, person]));
+  const doers = resolved.personIds.map(id => byId.get(id)!).filter(Boolean);
+  const allDone = isItemDone(item, resolved, checked);
+  const who = (
+    <button
+      type="button"
+      className={`trip-checklist-who ${doers.length || resolved.unmatched.length ? '' : 'empty'} ${resolved.overridden ? 'overridden' : ''}`}
+      onClick={onAssign}
+      aria-label={`Who does “${item.text || 'item'}”`}
+      title={resolved.overridden ? 'Changed for this trip' : 'Who does this'}
+    >
+      {doers.map(firstName).join(', ')}
+      {resolved.unmatched.map(name => <span key={name} className="trip-checklist-who-unset">{doers.length ? ', ' : ''}{name}?</span>)}
+      {doers.length > 1 && !resolved.perPerson && <span className="trip-checklist-who-mode"> · any one</span>}
+      {!doers.length && !resolved.unmatched.length && '+ Who'}
+    </button>
+  );
+
+  if (!resolved.perPerson) {
+    return (
+      <li className="trip-checklist-row">
+        <label className={checked.has(item.id) ? 'checked' : ''}>
+          <input
+            type="checkbox"
+            checked={checked.has(item.id)}
+            onChange={event => onCheck([item.id], event.target.checked)}
+          />
+          <span>{item.text || 'Untitled item'}</span>
+        </label>
+        {who}
+      </li>
+    );
+  }
+
+  // A check mark per person; in one person's view, only theirs.
+  const shownPeople = viewPersonId ? doers.filter(person => person.id === viewPersonId) : doers;
+  const single = shownPeople.length === 1;
+  return (
+    <li className={`trip-checklist-row per-person ${allDone ? 'all-done' : ''}`}>
+      {single ? (
+        <label className={checked.has(personCheckId(item.id, shownPeople[0].id)) ? 'checked' : ''}>
+          <input
+            type="checkbox"
+            checked={checked.has(personCheckId(item.id, shownPeople[0].id))}
+            onChange={event => onCheck([personCheckId(item.id, shownPeople[0].id)], event.target.checked)}
+          />
+          <span>{item.text || 'Untitled item'}</span>
+        </label>
+      ) : (
+        <div className="trip-checklist-per-person">
+          <span className={`trip-checklist-per-person-text ${allDone ? 'checked' : ''}`}>{item.text || 'Untitled item'}</span>
+          <div className="trip-checklist-person-checks">
+            {shownPeople.map(person => {
+              const id = personCheckId(item.id, person.id);
+              return (
+                <label key={person.id} className={`trip-checklist-person-check ${checked.has(id) ? 'checked' : ''}`}>
+                  <input type="checkbox" checked={checked.has(id)} onChange={event => onCheck([id], event.target.checked)} />
+                  <span>{firstName(person)}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {who}
+    </li>
+  );
+}
+
+/** Changes who does one step on this trip only. */
+function TripAssigneePicker({
+  item,
+  resolved,
+  people,
+  onSave,
+  onClose,
+}: {
+  item: ChecklistItem;
+  resolved: ItemPeople;
+  people: Person[];
+  /** Person ids for this trip, or null to use the checklist's own choice. */
+  onSave: (personIds: string[] | null) => void;
+  onClose: () => void;
+}) {
+  const [chosen, setChosen] = useState<string[]>(resolved.personIds);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const defaults = item.assignees?.length ? item.assignees.join(', ') : 'nobody';
+  return (
+    <div className="app-dialog-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div ref={dialogRef} className="app-dialog assignee-picker" role="dialog" aria-modal="true" aria-labelledby="trip-assignee-title">
+        <h2 id="trip-assignee-title">Who does this on this trip?</h2>
+        <p className="app-dialog-message assignee-picker-item">{item.text || 'Untitled item'}</p>
+        {people.length === 0 ? (
+          <p className="checklists-muted">Add people to this trip first, from the people menu at the top of the trip.</p>
+        ) : (
+          <div className="assignee-chips" role="group" aria-label="People on this trip">
+            {people.map(person => {
+              const on = chosen.includes(person.id);
+              return (
+                <button
+                  key={person.id}
+                  type="button"
+                  className={`assignee-chip ${on ? 'selected' : ''}`}
+                  aria-pressed={on}
+                  onClick={() => setChosen(current => on ? current.filter(id => id !== person.id) : [...current, person.id])}
+                >{person.name || 'Unnamed'}</button>
+              );
+            })}
+          </div>
+        )}
+        <p className="checklists-muted assignee-picker-help">
+          The checklist says: {defaults}{item.assignees && item.assignees.length > 1 ? ` (${item.mode === 'any' ? 'any one checks it off' : 'each person checks it off'})` : ''}.
+          {resolved.overridden ? ' This trip uses its own choice.' : ''} Changes here are for this trip only.
+        </p>
+        <div className="app-dialog-actions">
+          {resolved.overridden && (
+            <button type="button" className="app-dialog-cancel" onClick={() => onSave(null)}>Use the checklist’s choice</button>
+          )}
+          <button type="button" className="app-dialog-cancel" onClick={onClose}>Cancel</button>
+          <button type="button" className="app-dialog-confirm" onClick={() => onSave(chosen)}>Save</button>
         </div>
       </div>
     </div>
