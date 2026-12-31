@@ -2,7 +2,7 @@
 // Call the async helpers from anywhere; <DialogHost /> (mounted once) renders them.
 
 export type DialogRequest =
-  | { kind: 'confirm'; title: string; message?: string; confirmLabel: string; danger: boolean; resolve: (value: boolean) => void }
+  | { kind: 'confirm'; title: string; message?: string; confirmLabel: string; cancelLabel?: string; danger: boolean; resolve: (value: boolean) => void }
   | { kind: 'prompt'; title: string; message?: string; label?: string; defaultValue: string; placeholder?: string; multiline: boolean; confirmLabel: string; resolve: (value: string | null) => void }
   | { kind: 'alert'; title: string; message?: string; resolve: () => void };
 
@@ -26,12 +26,13 @@ const open = (request: DialogRequest) => {
   }
 };
 
-export const confirmDialog = (options: { title: string; message?: string; confirmLabel?: string; danger?: boolean }) =>
+export const confirmDialog = (options: { title: string; message?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean }) =>
   new Promise<boolean>(resolve => open({
     kind: 'confirm',
     title: options.title,
     message: options.message,
     confirmLabel: options.confirmLabel ?? 'Confirm',
+    cancelLabel: options.cancelLabel,
     danger: options.danger ?? false,
     resolve,
   }));

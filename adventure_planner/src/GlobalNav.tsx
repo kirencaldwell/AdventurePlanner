@@ -11,6 +11,9 @@ interface GlobalNavProps {
   onOpenSettings: () => void;
   onOpenHelp: () => void;
   onSignOut: () => void;
+  /** True while offline mode is on ("Set for offline"). */
+  offlineMode: boolean;
+  onToggleOffline: () => void;
 }
 
 export function GlobalNav({
@@ -24,6 +27,8 @@ export function GlobalNav({
   onOpenSettings,
   onOpenHelp,
   onSignOut,
+  offlineMode,
+  onToggleOffline,
 }: GlobalNavProps) {
   return (
     <nav className="global-app-nav">
@@ -66,6 +71,16 @@ export function GlobalNav({
           <span className="logged-in-label">Logged in as: </span>
           <strong className="user-email-strong">{userEmail}</strong>
         </span>
+        <button
+          type="button"
+          className={`nav-link-btn nav-settings-btn nav-offline-btn ${offlineMode ? 'active offline-on' : ''}`}
+          onClick={onToggleOffline}
+          aria-pressed={offlineMode}
+          aria-label={offlineMode ? 'Offline mode is on. Set to online' : 'Set for offline'}
+          title={offlineMode ? 'Offline mode is on. Tap to set to online.' : 'Set for offline: save a copy on this device to use with no signal'}
+        >
+          📴<span className="nav-settings-label">{offlineMode ? 'Set to online' : 'Set for offline'}</span>
+        </button>
         <button
           type="button"
           className={`nav-link-btn nav-settings-btn ${view === 'help' ? 'active' : ''}`}

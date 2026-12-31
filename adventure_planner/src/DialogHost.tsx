@@ -106,7 +106,7 @@ function DialogView({ request, onDone }: { request: DialogRequest; onDone: () =>
         )}
         <div className="app-dialog-actions">
           {request.kind !== 'alert' && (
-            <button type="button" className="app-dialog-cancel" onClick={() => close(false)}>Cancel</button>
+            <button type="button" className="app-dialog-cancel" onClick={() => close(false)}>{(request.kind === 'confirm' && request.cancelLabel) || 'Cancel'}</button>
           )}
           <button
             ref={confirmRef}

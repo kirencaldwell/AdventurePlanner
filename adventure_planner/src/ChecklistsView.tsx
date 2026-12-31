@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react';
 import './Checklists.css';
 import { CHECKLISTS_MIGRATION, loadChecklistLinks } from './checklists';
 import { getCachedChecklistLinks } from './checklistOffline';
+import { getOfflineUserId } from './offlineMode';
 import { confirmDialog, promptDialog } from './dialogs';
 import { generateId } from './tripUtils';
 import type { Checklist, ChecklistItem, Trip } from './types';
@@ -47,9 +48,10 @@ export function ChecklistsView({
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      // Offline, use the links stored on this device.
-      const result = await loadChecklistLinks(checklistIdsKey ? checklistIdsKey.split(',') : [])
-        ?? await getCachedChecklistLinks();
+      // In offline mode, use the links stored on this device.
+      const result = getOfflineUserId()
+        ? await getCachedChecklistLinks()
+        : await loadChecklistLinks(checklistIdsKey ? checklistIdsKey.split(',') : []) ?? new Map<string, string[]>();
       if (!cancelled) setLinks(result);
     })();
     return () => { cancelled = true; };

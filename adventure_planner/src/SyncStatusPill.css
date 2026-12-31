@@ -7,7 +7,7 @@
   align-items: center;
   gap: 8px;
   max-width: calc(100vw - 120px);
-  padding: 7px 14px;
+  padding: 7px 8px 7px 14px;
   border-radius: 999px;
   font-size: 0.85rem;
   font-weight: 600;
@@ -16,6 +16,10 @@
   background: #334155;
   border: 1px solid rgba(255, 255, 255, 0.15);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+.sync-status-pill.syncing {
+  padding-right: 14px;
   pointer-events: none;
 }
 
@@ -27,9 +31,97 @@
   background: #f59e0b;
 }
 
+.sync-status-pill.offline-mode .sync-status-dot {
+  background: #a78bfa;
+}
+
 .sync-status-pill.syncing .sync-status-dot {
   background: #38bdf8;
   animation: syncPulse 1s ease-in-out infinite alternate;
+}
+
+.sync-status-pill-button {
+  flex: none;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.8rem;
+  color: #0f172a;
+  background: #e2e8f0;
+  cursor: pointer;
+}
+
+.sync-status-pill-button:hover {
+  background: #fff;
+}
+
+.sync-status-card {
+  position: fixed;
+  left: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 9998;
+  width: min(340px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border-radius: 14px;
+  color: #f8fafc;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  font-size: 0.9rem;
+}
+
+.sync-status-card strong {
+  display: block;
+  font-size: 1rem;
+  margin-bottom: 4px;
+}
+
+.sync-status-card p {
+  margin: 0 0 12px;
+  color: #cbd5e1;
+  line-height: 1.4;
+}
+
+.sync-status-card-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.sync-status-primary,
+.sync-status-secondary {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sync-status-primary {
+  border: none;
+  color: #fff;
+  background: #2563eb;
+}
+
+.sync-status-secondary {
+  color: #e2e8f0;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.sync-status-discard {
+  display: block;
+  margin: 10px auto 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 0.8rem;
+  color: #fca5a5;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 @keyframes syncPulse {
@@ -38,5 +130,6 @@
 }
 
 @media print {
-  .sync-status-pill { display: none; }
+  .sync-status-pill,
+  .sync-status-card { display: none; }
 }
