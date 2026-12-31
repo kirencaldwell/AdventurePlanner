@@ -4,6 +4,7 @@ import { AuthScreen } from './AuthScreen';
 import { CaltopoTab } from './CaltopoTab';
 import { DebriefTab } from './DebriefTab';
 import { GearClosetView } from './GearCloset';
+import { HelpView } from './HelpView';
 import { GearClosetModal } from './GearClosetModal';
 import { GlobalNav } from './GlobalNav';
 import { SettingsView } from './SettingsView';
@@ -2639,6 +2640,13 @@ function App() {
     setView('settings');
   };
 
+  const openHelp = () => {
+    setAccessDeniedTrip(null);
+    setCurrentTripId(null);
+    setView('help');
+    window.scrollTo(0, 0);
+  };
+
   const openTemplates = () => {
     setAccessDeniedTrip(null);
     setCurrentTripId(null);
@@ -2677,6 +2685,7 @@ function App() {
       onOpenTemplates={openTemplates}
       onOpenChecklists={() => openChecklists()}
       onOpenSettings={openSettings}
+      onOpenHelp={openHelp}
       onSignOut={() => void signOut()}
     />
   );
@@ -2724,6 +2733,15 @@ function App() {
           returnTrip={trips.find(trip => trip.id === checklistReturnTripId) ?? null}
         />
         {toastMessage && <div className="app-toast" role="status">{toastMessage}</div>}
+      </>
+    );
+  }
+
+  if (user && view === 'help') {
+    return (
+      <>
+        {globalNav}
+        <HelpView />
       </>
     );
   }
