@@ -1,6 +1,7 @@
-// Offline support for trip checklists: a copy of each trip's linked
-// checklists, check marks and assignments, and a queue of the actions (ticks, assignments, roles, links,
-// unlinks, deletes) made while offline, sent in order once back online.
+// Offline mode for trip checklists: a copy of each trip's linked checklists,
+// check marks and assignments (saved by "Set for offline"), and a queue of
+// the actions (ticks, assignments, roles, links, unlinks, deletes) made in
+// offline mode, sent in order by "Set to online".
 
 import {
   deleteChecklist,
@@ -12,8 +13,8 @@ import {
   unlinkChecklist,
 } from './checklists';
 import { roleKey } from './checklistPeople';
-import { isNetworkError, isOnline, offlineGet, offlineKeys, offlineSet } from './offlineStore';
-import { reportPending } from './syncStatus';
+import { isNetworkError, offlineGet, offlineKeys, offlineSet } from './offlineStore';
+import { reportOfflineChanges } from './offlineMode';
 import { hasLiveSession } from './supabaseClient';
 import type { Checklist, TripChecklist } from './types';
 
@@ -27,12 +28,12 @@ export type ChecklistAction =
 
 interface QueuedAction {
   action: ChecklistAction;
-  /** Times the server refused it; dropped after a few (see MAX_ATTEMPTS). */
+  /** Times the server refused it while sending. */
   attempts: number;
 }
 
 // A link can be refused until the checklist or trip it needs is saved, so a
-// refused action waits for the next round before it's given up.
+// refused action is tried again after the others, up to this many rounds.
 const MAX_ATTEMPTS = 5;
 
 let currentUserId: string | null = null;
@@ -43,7 +44,7 @@ let flushing = false;
 const linkListeners = new Set<(tripId: string) => void>();
 
 const persistOutbox = () => {
-  reportPending('checklist-actions', outbox.length);
+  reportOfflineChanges('checklist-actions', outbox.length);
   if (currentUserId) void offlineSet(offlineKeys.checklistOutbox(currentUserId), outbox);
 };
 const persistLinks = () => {
@@ -56,7 +57,7 @@ export function initChecklistOffline(userId: string | null) {
   currentUserId = userId;
   outbox = [];
   tripLinks = {};
-  reportPending('checklist-actions', 0);
+  reportOfflineChanges('checklist-actions', 0);
   if (!userId) return (ready = Promise.resolve());
   ready = (async () => {
     const [storedOutbox, storedLinks] = await Promise.all([
@@ -66,7 +67,7 @@ export function initChecklistOffline(userId: string | null) {
     if (currentUserId !== userId) return;
     outbox = Array.isArray(storedOutbox) ? storedOutbox : [];
     tripLinks = storedLinks && typeof storedLinks === 'object' ? storedLinks : {};
-    reportPending('checklist-actions', outbox.length);
+    reportOfflineChanges('checklist-actions', outbox.length);
   })();
   return ready;
 }
@@ -106,12 +107,6 @@ function applyAction(links: TripChecklist[], action: ChecklistAction): TripCheck
   }
 }
 
-/** Server data with the actions still waiting to be sent applied on top. */
-export function withPendingActions(tripId: string, links: TripChecklist[]) {
-  return outbox.reduce((result, { action }) =>
-    action.type === 'delete-checklist' || action.tripId === tripId ? applyAction(result, action) : result, links);
-}
-
 export async function getCachedTripChecklists(tripId: string) {
   await ready;
   return tripLinks[tripId];
@@ -132,18 +127,20 @@ export async function getCachedChecklistLinks() {
   return result;
 }
 
-/** Fetches and stores the checklists of every trip, so each opens offline. */
+/** Fetches and stores the checklists of every trip, so each opens offline. True if it worked. */
 export async function prefetchTripChecklists(tripIds: string[]) {
-  if (!currentUserId || tripIds.length === 0 || !isOnline()) return;
+  if (!currentUserId) return false;
   await ready;
-  if (!await hasLiveSession()) return;
+  if (tripIds.length === 0) return true;
+  if (!await hasLiveSession()) return false;
   const { byTrip, error } = await loadTripChecklistsForTrips(tripIds);
-  if (error) return;
-  const next = { ...tripLinks };
-  for (const tripId of tripIds) next[tripId] = withPendingActions(tripId, byTrip.get(tripId) ?? []);
-  tripLinks = next;
-  persistLinks();
+  if (error) return false;
+  outbox = [];
+  persistOutbox();
+  tripLinks = Object.fromEntries(tripIds.map(tripId => [tripId, byTrip.get(tripId) ?? []]));
+  await offlineSet(offlineKeys.tripChecklists(currentUserId), tripLinks);
   tripIds.forEach(tripId => linkListeners.forEach(listener => listener(tripId)));
+  return true;
 }
 
 /** Called when another part of the app refreshed a trip's stored checklists. */
@@ -152,7 +149,7 @@ export function onTripChecklistsCached(listener: (tripId: string) => void) {
   return () => { linkListeners.delete(listener); };
 }
 
-/** Records an action made offline (or that failed for lack of a connection). */
+/** Records an action made in offline mode. */
 export function queueChecklistAction(action: ChecklistAction) {
   outbox = [...outbox, { action, attempts: 0 }];
   if (action.type !== 'delete-checklist') {
@@ -163,8 +160,6 @@ export function queueChecklistAction(action: ChecklistAction) {
   persistOutbox();
   persistLinks();
 }
-
-export const hasQueuedChecklistActions = () => outbox.length > 0;
 
 async function send(action: ChecklistAction): Promise<{ error: unknown; retryLater?: boolean }> {
   switch (action.type) {
@@ -192,42 +187,45 @@ async function send(action: ChecklistAction): Promise<{ error: unknown; retryLat
   }
 }
 
-/** Sends queued actions in order. Stops at the first one that can't reach the server. */
+/**
+ * Sends queued actions in order ("Set to online"). An action the server
+ * refuses (say, a tick on a link that isn't saved yet) is tried again after
+ * the others, until a round makes no progress. Returns false if the
+ * connection dropped, with the rest still queued.
+ */
 export async function flushChecklistActions() {
   await ready;
-  if (flushing || outbox.length === 0 || !isOnline()) return;
+  if (flushing) return false;
+  if (outbox.length === 0) return true;
   flushing = true;
-  if (!await hasLiveSession()) {
-    flushing = false;
-    return;
-  }
   const userId = currentUserId;
   try {
-    while (outbox.length > 0 && currentUserId === userId) {
-      const [first] = outbox;
-      const { error, retryLater } = await send(first.action);
-      if (currentUserId !== userId) return;
-      if (error && isNetworkError(error)) break;
-      if (error || retryLater) {
-        console.warn('Checklist change not accepted yet:', first.action, error);
-        if (first.attempts + 1 < MAX_ATTEMPTS) {
-          // Try the rest, then this one again next round.
-          outbox = [...outbox.slice(1), { ...first, attempts: first.attempts + 1 }];
+    let round = outbox.map(entry => ({ ...entry, attempts: 0 }));
+    for (let pass = 0; pass < MAX_ATTEMPTS && round.length > 0; pass += 1) {
+      const refused: QueuedAction[] = [];
+      for (const entry of round) {
+        const { error, retryLater } = await send(entry.action);
+        if (currentUserId !== userId) return false;
+        if (error && isNetworkError(error)) {
+          outbox = [...refused, ...round.slice(round.indexOf(entry))];
           persistOutbox();
-          if (outbox.every(entry => entry.attempts > 0)) break;
-          continue;
+          return false;
         }
-        console.error('Dropping checklist change the server keeps refusing:', first.action, error);
+        if (error || retryLater) {
+          console.warn('Checklist change not accepted yet:', entry.action, error);
+          refused.push({ ...entry, attempts: entry.attempts + 1 });
+        }
       }
-      outbox = outbox.slice(1);
-      persistOutbox();
+      if (refused.length === round.length) {
+        console.error('Dropping checklist changes the server refused:', refused);
+        break;
+      }
+      round = refused;
     }
+    outbox = [];
+    persistOutbox();
+    return true;
   } finally {
     flushing = false;
   }
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => { void flushChecklistActions(); });
-  setInterval(() => { if (outbox.length > 0) void flushChecklistActions(); }, 30000);
 }

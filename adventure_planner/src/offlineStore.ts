@@ -1,7 +1,6 @@
-// Keeps a copy of the signed-in user's data on this device (IndexedDB), so
-// trips, packing lists and checklists open and can be edited without a
-// connection. Edits made offline are remembered here and sent once the
-// device is back online.
+// The copy of the signed-in user's data kept on this device (IndexedDB) in
+// offline mode (see offlineMode.ts). Only written after "Set for offline";
+// edits made in offline mode are remembered here until "Set to online".
 
 const DB_NAME = 'adventure-planner-offline';
 const STORE = 'kv';
@@ -66,7 +65,7 @@ export async function offlineSet(key: string, value: unknown): Promise<void> {
   });
 }
 
-/** Removes everything stored for one user (on sign out). */
+/** Removes everything stored for one user (on sign out, or leaving offline mode). */
 export async function offlineClearUser(userId: string): Promise<void> {
   const db = await openDb();
   if (!db) return;
@@ -90,11 +89,16 @@ export async function offlineClearUser(userId: string): Promise<void> {
 
 export const offlineKeys = {
   trips: (userId: string) => `trips:${userId}`,
-  /** Ids of trips with edits not yet saved to the server. */
+  /** Each trip as Supabase had it when set for offline: id -> Trip. */
+  baseTrips: (userId: string) => `base-trips:${userId}`,
+  /** Ids of trips edited in offline mode. */
   pendingTrips: (userId: string) => `pending-trips:${userId}`,
   gear: (userId: string) => `gear:${userId}`,
+  baseGear: (userId: string) => `base-gear:${userId}`,
   pendingGear: (userId: string) => `pending-gear:${userId}`,
+  deletedGear: (userId: string) => `deleted-gear:${userId}`,
   checklists: (userId: string) => `checklists:${userId}`,
+  baseChecklists: (userId: string) => `base-checklists:${userId}`,
   pendingChecklists: (userId: string) => `pending-checklists:${userId}`,
   /** Each trip's linked checklists and check marks: tripId -> TripChecklist[]. */
   tripChecklists: (userId: string) => `trip-checklists:${userId}`,
@@ -120,7 +124,7 @@ export const isOnline = () => typeof navigator === 'undefined' || navigator.onLi
 
 /** A message for an action that needs a connection, or the server's error. */
 export function describeError(error: unknown): string {
-  if (isNetworkError(error)) return "You're offline. Try again once you're connected.";
+  if (isNetworkError(error)) return "Can't reach the server. Try again once you're connected.";
   if (typeof error === 'object' && error && 'message' in error) return String((error as { message: unknown }).message);
   return String(error);
 }

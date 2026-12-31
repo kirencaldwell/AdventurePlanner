@@ -23,15 +23,13 @@ import {
 } from './checklistPeople';
 import {
   cacheTripChecklists,
-  flushChecklistActions,
   getCachedTripChecklists,
-  hasQueuedChecklistActions,
   onTripChecklistsCached,
   queueChecklistAction,
-  withPendingActions,
   type ChecklistAction,
 } from './checklistOffline';
-import { isNetworkError, isOnline } from './offlineStore';
+import { useOfflineMode, useServerRefreshTick } from './offlineMode';
+import { describeError, isNetworkError } from './offlineStore';
 import { hasLiveSession } from './supabaseClient';
 import { confirmDialog, promptDialog } from './dialogs';
 import type { Checklist, ChecklistItem, Person, Trip, TripChecklist } from './types';
@@ -48,6 +46,10 @@ interface TripChecklistsTabProps {
 
 export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist, onEditChecklist, showToast }: TripChecklistsTabProps) {
   const [links, setLinks] = useState<TripChecklist[]>([]);
+  // In offline mode, the copy on this device is used and changes are queued
+  // until "Set to online". Online, Supabase is read again on each refresh.
+  const offlineMode = useOfflineMode(userId);
+  const refreshTick = useServerRefreshTick();
   const [state, setState] = useState<'loading' | 'ready' | 'missing-tables' | 'error'>('loading');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -86,43 +88,43 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      // Show the copy on this device first, then refresh from the server.
-      const cached = await getCachedTripChecklists(trip.id);
-      if (cancelled) return;
-      if (cached) {
-        setLinks(cached);
+      if (offlineMode) {
+        const cached = await getCachedTripChecklists(trip.id);
+        if (cancelled) return;
+        setLinks(cached ?? []);
         setState('ready');
+        return;
       }
-      if (!isOnline() || !await hasLiveSession()) {
-        if (!cancelled && !cached) setState('ready');
+      if (!await hasLiveSession()) {
+        if (!cancelled) setState(previous => (previous === 'loading' ? 'ready' : previous));
         return;
       }
       const { links: loaded, error } = await loadTripChecklists(trip.id);
       if (cancelled) return;
       if (error) {
         if (isNetworkError(error)) {
-          setState('ready');
+          setState(previous => (previous === 'loading' ? 'ready' : previous));
           return;
         }
         console.error('Failed to load trip checklists:', error);
         setState(isMissingChecklistTables(error) ? 'missing-tables' : 'error');
         return;
       }
-      setLinks(withPendingActions(trip.id, loaded));
+      setLinks(loaded);
       setState('ready');
     })();
-    // Pick up a refresh of this trip's stored checklists (after reconnecting).
+    // Pick up the copy saved by "Set for offline".
     const stop = onTripChecklistsCached(tripId => {
-      if (tripId !== trip.id) return;
+      if (tripId !== trip.id || !offlineMode) return;
       void getCachedTripChecklists(trip.id).then(cached => { if (!cancelled && cached) setLinks(cached); });
     });
     return () => { cancelled = true; stop(); };
-  }, [trip.id]);
+  }, [trip.id, offlineMode, refreshTick]);
 
-  // Keep this device's copy current.
+  // Offline mode: keep this device's copy current.
   useEffect(() => {
-    if (state === 'ready') cacheTripChecklists(trip.id, links);
-  }, [links, state, trip.id]);
+    if (state === 'ready' && offlineMode) cacheTripChecklists(trip.id, links);
+  }, [links, state, trip.id, offlineMode]);
 
   // Close the ⋯ menu on outside click
   useEffect(() => {
@@ -175,22 +177,17 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
   ) => {
     const before = links;
     setLinks(local);
-    if (!isOnline() || hasQueuedChecklistActions() || !await hasLiveSession()) {
+    if (offlineMode) {
       queueChecklistAction(action);
-      void flushChecklistActions();
       return;
     }
     const { error } = await send();
-    if (error && isNetworkError(error)) {
-      queueChecklistAction(action);
-      return;
-    }
     if (error) {
       console.error('Failed to save checklist assignment:', error);
       setLinks(before);
       showToast(isMissingAssignments(error)
         ? `Assigning people needs a database update: run ${CHECKLIST_ASSIGNMENTS_MIGRATION} in Supabase.`
-        : `Couldn't save that: ${error.message}`);
+        : `Couldn't save that: ${describeError(error)}`);
     }
   };
 
@@ -225,41 +222,33 @@ export function TripChecklistsTab({ trip, userId, myChecklists, createChecklist,
       itemIds.forEach(id => (checked ? ids.add(id) : ids.delete(id)));
       return { ...link, checkedItemIds: [...ids] };
     }));
-    // Offline, or with earlier changes still waiting, queue it so they're sent in order.
-    if (!isOnline() || hasQueuedChecklistActions() || !await hasLiveSession()) {
+    // Offline mode: queue it until "Set to online".
+    if (offlineMode) {
       queueChecklistAction(action);
-      void flushChecklistActions();
       return;
     }
     const { checkedItemIds, error } = await setChecklistItemsChecked(trip.id, checklistId, itemIds, checked);
-    if (error && isNetworkError(error)) {
-      queueChecklistAction(action);
-      return;
-    }
     if (error || !checkedItemIds) {
       console.error('Failed to update checklist:', error);
       setLinks(before);
-      showToast(`Couldn't save the check mark${error ? `: ${error.message}` : '.'}`);
+      showToast(`Couldn't save the check mark${error ? `: ${describeError(error)}` : '.'}`);
       return;
     }
     // Take the saved list, which includes anyone else's ticks made meanwhile.
     setLinks(previous => previous.map(link => link.checklist.id === checklistId ? { ...link, checkedItemIds } : link));
   };
 
-  /** Sends an action now, or queues it when offline. False if the server refused it. */
+  /** Sends an action now, or queues it in offline mode. False if it couldn't be saved. */
   const sendOrQueue = async (action: ChecklistAction, send: () => Promise<{ error: { message: string } | null }>, failure: string) => {
-    if (isOnline() && !hasQueuedChecklistActions() && await hasLiveSession()) {
-      const { error } = await send();
-      if (!error) return true;
-      if (!isNetworkError(error)) {
-        console.error(failure, error);
-        showToast(`${failure}: ${error.message}`);
-        return false;
-      }
+    if (offlineMode) {
+      queueChecklistAction(action);
+      return true;
     }
-    queueChecklistAction(action);
-    void flushChecklistActions();
-    return true;
+    const { error } = await send();
+    if (!error) return true;
+    console.error(failure, error);
+    showToast(`${failure}: ${describeError(error)}`);
+    return false;
   };
 
   const link = async (checklist: Checklist) => {

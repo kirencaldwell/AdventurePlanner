@@ -1,11 +1,11 @@
-// Whether the device is online, and how many edits are waiting to be sent,
-// so the app can say so. Each part of the app reports its own count.
+// Whether the device is online, and (online, not in offline mode) how many
+// edits couldn't be sent for lack of a connection, so the app can say so.
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-type Source = 'trips' | 'gear' | 'checklists' | 'checklist-actions';
+type Source = 'trips';
 
-const counts: Record<Source, number> = { trips: 0, gear: 0, checklists: 0, 'checklist-actions': 0 };
+const counts: Record<Source, number> = { trips: 0 };
 let total = 0;
 const listeners = new Set<() => void>();
 
@@ -21,7 +21,7 @@ const subscribe = (listener: () => void) => {
   return () => { listeners.delete(listener); };
 };
 
-/** Edits saved on this device and not yet on the server. */
+/** Edits not yet on the server because the connection dropped (kept in memory, retried). */
 export const usePendingCount = () => useSyncExternalStore(subscribe, () => total, () => 0);
 export const getPendingCount = () => total;
 
@@ -38,19 +38,4 @@ export function useOnline() {
     };
   }, []);
   return online;
-}
-
-/**
- * A number that goes up every `intervalMs` while `active`, used as an effect
- * dependency to retry sends when the device says it's online but requests
- * still fail (weak signal, captive portal).
- */
-export function useRetryTick(active: boolean, intervalMs = 30000) {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setTick(value => value + 1), intervalMs);
-    return () => clearInterval(id);
-  }, [active, intervalMs]);
-  return tick;
 }
