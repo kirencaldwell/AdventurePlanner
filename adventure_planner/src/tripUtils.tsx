@@ -116,10 +116,10 @@ export const STORAGE_KEYS = {
   activeTab: 'adventure-planner-active-tab',
 };
 
-export type AppView = 'dashboard' | 'trip-detail' | 'gear-closet' | 'templates' | 'checklists' | 'settings';
+export type AppView = 'dashboard' | 'trip-detail' | 'gear-closet' | 'templates' | 'checklists' | 'settings' | 'help';
 
 // Pages reached from the top bar, shown in the URL as ?view=<name>.
-export const SIMPLE_VIEWS: AppView[] = ['gear-closet', 'templates', 'checklists', 'settings'];
+export const SIMPLE_VIEWS: AppView[] = ['gear-closet', 'templates', 'checklists', 'settings', 'help'];
 
 export const getStoredViewState = (): { view: AppView; currentTripId: string | null; activeTab: string } | null => {
   if (typeof window === 'undefined') return null;

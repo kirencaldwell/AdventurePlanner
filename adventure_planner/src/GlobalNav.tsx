@@ -9,6 +9,7 @@ interface GlobalNavProps {
   onOpenTemplates: () => void;
   onOpenChecklists: () => void;
   onOpenSettings: () => void;
+  onOpenHelp: () => void;
   onSignOut: () => void;
 }
 
@@ -21,6 +22,7 @@ export function GlobalNav({
   onOpenTemplates,
   onOpenChecklists,
   onOpenSettings,
+  onOpenHelp,
   onSignOut,
 }: GlobalNavProps) {
   return (
@@ -64,6 +66,15 @@ export function GlobalNav({
           <span className="logged-in-label">Logged in as: </span>
           <strong className="user-email-strong">{userEmail}</strong>
         </span>
+        <button
+          type="button"
+          className={`nav-link-btn nav-settings-btn ${view === 'help' ? 'active' : ''}`}
+          onClick={onOpenHelp}
+          aria-label="Help"
+          title="Help"
+        >
+          ❓<span className="nav-settings-label">Help</span>
+        </button>
         <button
           type="button"
           className={`nav-link-btn nav-settings-btn ${view === 'settings' ? 'active' : ''}`}
