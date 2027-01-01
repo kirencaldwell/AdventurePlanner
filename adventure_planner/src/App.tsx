@@ -47,7 +47,8 @@ import { getSpeechRecognition, type SpeechRecognitionLike } from './speech';
 import { hasLiveSession, supabase } from './supabaseClient';
 import { SIMPLE_VIEWS, type AppView } from './tripUtils';
 import { STORAGE_KEYS, calcPersonPackingStats, calculateTripStats, clearTripParamsFromUrl, createDefaultTripDashboardFilters, formatDiscussionString, formatWeight, generateId, getCurrentUsername, getStoredViewState, getTripIdFromUrl, getTripUrl, normalizeTripCategories, normalizeVoiceItemName, parseDiscussionString, parseStravaEmbeds, parseTripNumber, parseVoicePackingUpdate, updateAutomaticDifficultyTag } from './tripUtils';
-import type { GearClosetItem, Item, NewItemOptions, StatusId, Trip, TripActivity, TripDay } from './types';
+import type { GearClosetItem, Item, NewItemOptions, PackedIn, StatusId, Trip, TripActivity, TripDay } from './types';
+import { remapPackedIn } from './packedIn';
 import type { StartingDayForecast, WeatherRow } from './weatherUtils';
 import { fetchTripDashboardForecast, fetchWeatherForDay, getDayDate, getTodayString, hasForecast, isStormyWeatherCode } from './weatherUtils';
 import './App.css';
@@ -1425,6 +1426,31 @@ function App() {
     }));
   };
 
+  // What an item is packed in: for everyone (personId null) or just one person's copy
+  const setPackedIn = (categoryId: string, itemId: string, personId: string | null, pick: PackedIn | null) => {
+    updateCurrentTrip(trip => ({
+      ...trip,
+      categories: trip.categories.map(cat =>
+        cat.id === categoryId
+          ? {
+              ...cat,
+              items: cat.items.map(it => {
+                if (it.id !== itemId) return it;
+                if (!personId) return { ...it, packedIn: pick ?? undefined, personPackedIn: undefined };
+                const own = { ...(it.personPackedIn || {}) };
+                const sameAsEveryone = (pick?.itemId ?? null) === (it.packedIn?.itemId ?? null)
+                  && (pick?.place ?? null) === (it.packedIn?.place ?? null);
+                if (sameAsEveryone) delete own[personId];
+                else own[personId] = pick;
+                return { ...it, personPackedIn: Object.keys(own).length ? own : undefined };
+              }),
+            }
+          : cat
+      ),
+      lastModified: Date.now(),
+    }));
+  };
+
   const setPersonCarriedBy = (categoryId: string, itemId: string, personId: string, carrierId: string | undefined) => {
     updateCurrentTrip(trip => ({
       ...trip,
@@ -2386,6 +2412,7 @@ function App() {
   const createTripCopy = (sourceTrip: Trip, name: string, isTemplate: boolean, resetTripDetails = true): Trip => {
     const personIds = new Map(sourceTrip.people.map(person => [person.id, generateId()]));
     const mapPersonId = (personId: string | undefined) => personId ? personIds.get(personId) || personId : undefined;
+    const itemIds = new Map(sourceTrip.categories.flatMap(category => category.items.map(item => [item.id, generateId()] as const)));
     return normalizeTripCategories({
       ...sourceTrip,
       id: generateId(),
@@ -2396,7 +2423,8 @@ function App() {
         id: generateId(),
         items: category.items.map(item => ({
           ...item,
-          id: generateId(),
+          id: itemIds.get(item.id)!,
+          ...remapPackedIn(item, id => itemIds.get(id), id => personIds.get(id)),
           personStatuses: {},
           broughtByPersonId: mapPersonId(item.broughtByPersonId),
           carriedByPersonId: mapPersonId(item.carriedByPersonId),
@@ -3367,6 +3395,7 @@ function App() {
             deleteItem={deleteItem}
             updateStatus={updateStatus}
             setPersonCarriedBy={setPersonCarriedBy}
+            setPackedIn={setPackedIn}
             updatePersonQuantity={updatePersonQuantity}
             setClosetPickerCategoryId={setClosetPickerCategoryId}
             setClosetPickerItemId={setClosetPickerItemId}

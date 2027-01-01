@@ -114,6 +114,27 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
   },
   {
+    id: 'packed-in',
+    emoji: '🧳',
+    title: 'Where things are packed',
+    intro: 'Say what each item is packed in: another item, like the bear canister or your backpack, or a place you name, like a car.',
+    clip: 'packed-in',
+    phone: true,
+    clipAlt: 'Choosing what the stove is packed in, then opening the backpack to see what is inside it',
+    steps: [
+      <>Tap an item’s name to open its details, then tap <b>Packed in</b>.</>,
+      <>Pick an item from any of the trip’s lists, or a place. To add a place, type its name (like <i>Sam’s car</i>) under <b>Places</b> and tap <b>Add</b>. Places you’ve used show up for every item on the trip.</>,
+      <>You only pick one thing per item. The chain builds itself, so the stove in the cook kit in the bear canister in the backpack shows as <i>Cook kit › Bear canister › Backpack › Kiren’s car</i>.</>,
+      <>On the list, each item shows a small <b>in …</b> tag. Containers also show how many things are inside.</>,
+      <>Open a container to see everything <b>Inside</b> it, nested, from every list, with each item’s status. It makes a handy last check before you leave.</>,
+    ],
+    tips: [
+      <>Your pick applies to everyone, and each person’s copy goes in their own container, so your stove goes in your cook kit. Tick <b>Only for</b> a person to choose something else just for them, like a different car.</>,
+      <>An item someone else carries goes in the carrier’s container. Shared group gear goes in the container of whoever carries it.</>,
+      <>Items that would make a loop, like the bear canister inside the stove, aren’t offered.</>,
+    ],
+  },
+  {
     id: 'packing-side-by-side',
     emoji: '👥',
     title: 'Packing side by side',
