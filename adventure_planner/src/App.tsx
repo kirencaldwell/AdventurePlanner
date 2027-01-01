@@ -3319,6 +3319,10 @@ function App() {
         {activeTab === 'not-packed' ? (
           <NotPackedTab
             notPackedItems={notPackedItems}
+            trip={currentTrip}
+            currentUserId={user?.id}
+            updateStatus={updateStatus}
+            openList={setActiveTab}
           />
         ) : activeTab === 'debrief' && user ? (
           <DebriefTab

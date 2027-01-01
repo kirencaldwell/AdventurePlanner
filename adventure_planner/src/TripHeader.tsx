@@ -19,6 +19,7 @@ import {
   SendIcon,
   ShareIcon,
 } from './TripIcons';
+import { personColor } from './personColors';
 import './TripHeader.css';
 
 interface TripHeaderProps {
@@ -57,13 +58,8 @@ interface TripHeaderProps {
   askAnswer: string;
 }
 
-const AVATAR_COLORS = ['#e7c27d', '#9cc5e8', '#e8a39c', '#b5d6a7', '#c9b6e4', '#f0b98a'];
-
-const avatarColor = (person: Person) => {
-  let hash = 0;
-  for (const char of person.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
-};
+// Same color as the person's packing lists
+const avatarStyle = (people: Person[], person: Person) => ({ background: personColor(people, person.id).solid, color: '#fff' });
 
 const initial = (name: string) => name.trim().charAt(0).toUpperCase() || '?';
 
@@ -228,7 +224,7 @@ export function TripHeader({
               <summary aria-label={peopleLabel} title="Packers">
                 <span className="avatar-stack">
                   {visiblePeople.map(person => (
-                    <span key={person.id} className="avatar" style={{ background: avatarColor(person) }}>
+                    <span key={person.id} className="avatar" style={avatarStyle(currentTrip.people, person)}>
                       {initial(person.name)}
                     </span>
                   ))}
@@ -244,7 +240,7 @@ export function TripHeader({
                   <ul className="trip-people-list">
                     {people.map(person => (
                       <li key={person.id}>
-                        <span className="avatar" style={{ background: avatarColor(person) }}>{initial(person.name)}</span>
+                        <span className="avatar" style={avatarStyle(currentTrip.people, person)}>{initial(person.name)}</span>
                         <span className="trip-person-name">
                           {person.name}
                           {person.id === myPersonId && <span className="trip-person-you">You</span>}

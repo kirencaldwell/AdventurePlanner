@@ -138,7 +138,7 @@
   position: sticky;
   top: calc(var(--global-nav-height, 52px) + var(--trip-nav-height, 0px));
   z-index: 20;
-  background: var(--white);
+  background: var(--person-bg, var(--white));
   transition: box-shadow 0.15s ease;
 }
 
@@ -169,9 +169,20 @@
 }
 
 .pk-person.active {
-  background: #1e293b;
-  border-color: #1e293b;
+  background: var(--person-solid, #1e293b);
+  border-color: var(--person-solid, #1e293b);
   color: #fff;
+}
+
+/* Each person's color on their chip's avatar */
+.pk-person[style] .pk-avatar,
+.pk-tinted .pk-avatar {
+  background: var(--person-solid);
+  color: #fff;
+}
+
+.pk-person.active .pk-avatar {
+  background: rgba(255, 255, 255, 0.25);
 }
 
 .pk-avatar {
@@ -1229,4 +1240,41 @@
 
 .pk-status-text-todo {
   color: #b45309;
+}
+
+/* Per-person background color (2+ packers). The color follows the person,
+   so it is the same on every list. */
+.pk-tinted {
+  --pk-muted-line: var(--person-line);
+  --pk-hover: rgba(255, 255, 255, 0.6);
+  background: var(--person-bg);
+  transition: background-color 0.2s ease;
+}
+
+.pk-column.pk-tinted {
+  border-color: var(--person-line);
+}
+
+.pk-tinted .pk-menu-panel {
+  --pk-hover: #f5f7f8;
+  --pk-muted-line: #eef2f5;
+}
+
+.pk-tinted .pk-row:hover .pk-strip {
+  background: var(--white);
+}
+
+.pk-column.pk-tinted.complete {
+  border-color: #86efac;
+}
+
+/* Not packed tab: one card per person, same rows and strip as the lists */
+.np-person {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.85rem 0.25rem 0.4rem;
+}
+
+.np-person .pk-row-meta span {
+  overflow-wrap: anywhere;
 }
