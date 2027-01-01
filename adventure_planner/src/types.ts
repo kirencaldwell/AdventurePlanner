@@ -53,6 +53,16 @@ export interface Item {
     gearClosetItemId?: string;
     weightType?: 'base' | 'worn' | 'food';
   }>; // personId -> individual gear details
+  /** What this item is packed in, for everyone: another item on the trip, or a named place like "Sam's car". */
+  packedIn?: PackedIn;
+  /** One person's own choice, overriding packedIn for them. null = not in anything for them. */
+  personPackedIn?: Record<string, PackedIn | null>;
+}
+
+/** Where an item is packed: inside another packing item (any list), or at a place the trip names. */
+export interface PackedIn {
+  itemId?: string;
+  place?: string;
 }
 
 

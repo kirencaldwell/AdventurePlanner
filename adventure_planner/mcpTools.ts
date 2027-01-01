@@ -18,6 +18,7 @@ import {
   roleKey,
   rolesInUse,
 } from './src/checklistPeople.js';
+import { chainOf, cleanPlaceName, findItemRef, packedInFor } from './src/packedIn.js';
 import {
   ConfigError,
   ToolError,
@@ -430,6 +431,7 @@ function presentPackingItem(trip: StoredTrip, item: Item, person: Person | null,
         }
       : {}),
     ...(item.forPersonIds?.length ? { only_for: item.forPersonIds.map((id) => personName(trip, id)).filter(Boolean) } : {}),
+    ...presentPackedIn(trip, item, person),
     ...statuses,
     ...(includeNotes && (personal?.description || item.description) ? { notes: personal?.description || item.description } : {}),
   };
@@ -580,6 +582,50 @@ function applyItemFields(trip: StoredTrip, item: Item, input: Args, gear: Map<st
   }
   const onlyFor = textList(input, 'only_for', 50);
   if (onlyFor !== undefined) item.forPersonIds = onlyFor.length ? onlyFor.map((ref) => findPerson(trip, ref).id) : undefined;
+
+  if (input.packed_in === null || input.packed_in === '') {
+    item.packedIn = undefined;
+    item.personPackedIn = undefined;
+  } else if (typeof input.packed_in === 'string') {
+    const target = input.packed_in.trim();
+    const container = findItemRef(trip, target);
+    if (container) {
+      if (container.item.id === item.id) throw new ToolError(`"${item.name || 'An item'}" can't be packed in itself.`);
+      const loops = trip.people.some((person) =>
+        chainOf(trip, container.item, person.id).some((step) => step.kind === 'item' && step.item.id === item.id));
+      if (loops) throw new ToolError(`"${container.item.name}" is already inside "${item.name}", so it can't hold it.`);
+      item.packedIn = { itemId: container.item.id };
+    } else {
+      const place = cleanPlaceName(target);
+      if (!place) throw new ToolError('"packed_in" needs an item id or a place name.');
+      item.packedIn = { place };
+    }
+    item.personPackedIn = undefined;
+  }
+}
+
+function describePackedIn(trip: StoredTrip, item: Item, personId: string | undefined) {
+  const pick = packedInFor(item, personId);
+  if (!pick) return null;
+  if (pick.place) return { place: pick.place };
+  const ref = findItemRef(trip, pick.itemId);
+  return ref ? { item_id: ref.item.id, item_name: ref.item.name } : null;
+}
+
+function presentPackedIn(trip: StoredTrip, item: Item, person: Person | null) {
+  if (person) {
+    const chain = chainOf(trip, item, person.id).map((step) => (step.kind === 'place' ? step.name : step.item.name));
+    const packedIn = describePackedIn(trip, item, person.id);
+    return packedIn ? { packed_in: packedIn, packed_in_chain: chain } : {};
+  }
+  const packedIn = describePackedIn(trip, item, undefined);
+  const overrides = Object.keys(item.personPackedIn ?? {})
+    .map((personId) => [personName(trip, personId), describePackedIn(trip, item, personId)] as const)
+    .filter(([name]) => Boolean(name));
+  return {
+    ...(packedIn ? { packed_in: packedIn } : {}),
+    ...(overrides.length ? { packed_in_by_person: Object.fromEntries(overrides) } : {}),
+  };
 }
 
 async function gearMap(accessKey: string, inputs: Args[]): Promise<Map<string, GearItem> | null> {
@@ -815,6 +861,10 @@ const packingItemProps = {
   brought_by: { type: ['string', 'null'], description: 'Group gear: who brings it (person id or name).' },
   carried_by: { type: ['string', 'null'], description: 'Group gear: who carries it (person id or name).' },
   only_for: { type: 'array', items: { type: 'string' }, description: 'Only these people need it (ids or names). Empty list = everyone.' },
+  packed_in: {
+    type: ['string', 'null'],
+    description: 'What this item is packed in, for everyone: the id of another packing item on this trip (any category, e.g. a bear canister or backpack), or a place name such as "Sam\'s car". Each person\'s copy goes in their own copy of that item. null clears it.',
+  },
 };
 
 interface ToolDefinition {
@@ -1030,7 +1080,7 @@ export const TOOLS: ToolDefinition[] = [
   tool({
     name: 'get_packing_list',
     title: 'Get packing list',
-    description: 'A trip\'s packing list by category, with each item\'s status per person (or for one person), quantity, weight and group-gear assignment.',
+    description: 'A trip\'s packing list by category, with each item\'s status per person (or for one person), quantity, weight, group-gear assignment, and what it is packed in (another item or a place like a car).',
     inputSchema: object({
       trip_id: tripId,
       person: { ...personRef, description: 'Only this person\'s view (their items, statuses and personal gear).' },

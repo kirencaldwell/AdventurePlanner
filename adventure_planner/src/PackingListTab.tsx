@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { DEFAULT_STATUSES } from './constants';
 import { calcPersonPackingStats, formatWeight, renderTextWithLinks, toOz } from './tripUtils';
-import type { Category, GearClosetItem, Item, NewItemOptions, Person, StatusId, Trip } from './types';
+import type { Category, GearClosetItem, Item, NewItemOptions, PackedIn, Person, StatusId, Trip } from './types';
+import { allCopies, canPackIn, carrierOf, chainOf, cleanPlaceName, directContents, hasOwnPackedIn, nestedContents, packedInFor, parentOf, placesOf, type ChainStep, type ItemCopy } from './packedIn';
 import './PackingListTab.css';
 
 interface PackingListTabProps {
@@ -19,6 +20,7 @@ interface PackingListTabProps {
   deleteItem: (categoryId: string, itemId: string) => void;
   updateStatus: (categoryId: string, itemId: string, personId: string, statusId: StatusId) => void;
   setPersonCarriedBy: (categoryId: string, itemId: string, personId: string, carrierId: string | undefined) => void;
+  setPackedIn: (categoryId: string, itemId: string, personId: string | null, pick: PackedIn | null) => void;
   updatePersonQuantity: (categoryId: string, itemId: string, personId: string, quantity: number) => void;
   setClosetPickerCategoryId: Dispatch<SetStateAction<string | null>>;
   setClosetPickerItemId: Dispatch<SetStateAction<string | null>>;
@@ -75,6 +77,7 @@ export function PackingListTab({
   deleteItem,
   updateStatus,
   setPersonCarriedBy,
+  setPackedIn,
   updatePersonQuantity,
   setClosetPickerCategoryId,
   setClosetPickerItemId,
@@ -178,6 +181,9 @@ export function PackingListTab({
 
   const personName = (id?: string) => people.find(p => p.id === id)?.name;
 
+  // Every copy someone is bringing, for "N inside" counts
+  const copies = useMemo(() => allCopies(currentTrip), [currentTrip]);
+
   const renderRow = (item: Item, person: Person | undefined, inColumn = false) => {
     const status = person ? getStatus(item, person.id) : 'not-packed';
     const qty = person ? getQuantity(item, person.id) : 1;
@@ -199,6 +205,12 @@ export function PackingListTab({
       meta.push(bringer ? `Group · ${bringer} brings` : 'Group gear');
     }
 
+    // Where this copy is packed, and how many things are packed in it
+    const parent = person && !isSkipped ? parentOf(currentTrip, item, person.id) : null;
+    const insideCount = person && !isSkipped
+      ? directContents(currentTrip, { itemId: item.id, personId: person.id }, copies).length
+      : 0;
+
     return (
       <li key={item.id} className={`pk-row ${isPacked || isSkipped ? 'pk-row-done' : ''}`}>
         <button
@@ -216,6 +228,17 @@ export function PackingListTab({
             {meta.length > 0 && (
               <span className="pk-row-meta">
                 {meta.map(m => <span key={m}>{m}</span>)}
+              </span>
+            )}
+            {(parent || insideCount > 0) && (
+              <span className="pk-row-tags">
+                {parent && (
+                  <span className="pk-tag">
+                    <PackedInIcon />
+                    in {stepName(parent, person?.id, people)}
+                  </span>
+                )}
+                {insideCount > 0 && <span className="pk-tag pk-tag-inside">{insideCount} inside</span>}
               </span>
             )}
           </span>
@@ -460,6 +483,12 @@ export function PackingListTab({
           onStatus={statusId => person && updateStatus(activeCategory.id, openItem.id, person.id, statusId)}
           onQuantity={qty => person && updatePersonQuantity(activeCategory.id, openItem.id, person.id, qty)}
           onCarrier={carrierId => person && setPersonCarriedBy(activeCategory.id, openItem.id, person.id, carrierId)}
+          trip={currentTrip}
+          onPackedIn={(personId, pick) => setPackedIn(activeCategory.id, openItem.id, personId, pick)}
+          onOpenItem={itemId => {
+            // Items on other lists open on their own list's tab
+            if (activeCategory.items.some(i => i.id === itemId)) setOpenItemId(itemId);
+          }}
           onLinkGear={() => person && openClosetPicker(openItem.id, person.id)}
           onUnlinkGear={() => person && removePersonGearLink(activeCategory.id, openItem.id, person.id)}
           onWeightType={target => person && togglePersonGearWeightType(activeCategory.id, openItem.id, person.id, target)}
@@ -755,6 +784,9 @@ interface ItemSheetProps {
   onStatus: (statusId: StatusId) => void;
   onQuantity: (quantity: number) => void;
   onCarrier: (carrierId: string | undefined) => void;
+  trip: Trip;
+  onPackedIn: (personId: string | null, pick: PackedIn | null) => void;
+  onOpenItem: (itemId: string) => void;
   onLinkGear: () => void;
   onUnlinkGear: () => void;
   onWeightType: (target: 'worn' | 'food') => void;
@@ -773,6 +805,9 @@ function ItemSheet({
   onStatus,
   onQuantity,
   onCarrier,
+  trip,
+  onPackedIn,
+  onOpenItem,
   onLinkGear,
   onUnlinkGear,
   onWeightType,
@@ -885,6 +920,14 @@ function ItemSheet({
           </div>
         )}
 
+        {person && isBringing && (
+          <PackedInField item={item} person={person} people={people} trip={trip} onChange={onPackedIn} />
+        )}
+
+        {person && (
+          <InsideList item={item} person={person} people={people} trip={trip} isBringing={isBringing} onOpenItem={onOpenItem} />
+        )}
+
         {person && (
           <div className="pk-field">
             <span className="pk-label">{people.length > 1 ? `${person.name}'s gear from the closet` : 'From your gear closet'}</span>
@@ -975,6 +1018,225 @@ function ItemSheet({
 
         <button type="button" className="pk-delete" onClick={onDelete}>Delete item</button>
       </div>
+    </div>
+  );
+}
+
+function PackedInIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M2 6h12v8H2zM4.5 6V3h7v3" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** "Cook kit", or "Sam's Cook kit" when the container is someone else's copy. */
+function stepName(step: ChainStep, viewerId: string | undefined, people: Person[]) {
+  if (step.kind === 'place') return step.name;
+  if (people.length > 1 && step.personId !== viewerId) {
+    const owner = people.find(p => p.id === step.personId)?.name;
+    if (owner) return `${owner}'s ${step.item.name}`;
+  }
+  return step.item.name;
+}
+
+const samePick = (a: PackedIn | null, b: PackedIn | null) =>
+  (a?.itemId ?? null) === (b?.itemId ?? null) && (a?.place ?? null) === (b?.place ?? null);
+
+interface PackedInFieldProps {
+  item: Item;
+  person: Person;
+  people: Person[];
+  trip: Trip;
+  onChange: (personId: string | null, pick: PackedIn | null) => void;
+}
+
+/** "Packed in": the chain this copy sits in, and a picker of places and items from every list. */
+function PackedInField({ item, person, people, trip, onChange }: PackedInFieldProps) {
+  const [picking, setPicking] = useState(false);
+  const [query, setQuery] = useState('');
+  const [newPlace, setNewPlace] = useState('');
+  const canBeJustMine = people.length > 1;
+  const [justMine, setJustMine] = useState(() => hasOwnPackedIn(item, person.id));
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (picking) searchRef.current?.focus();
+  }, [picking]);
+
+  const chain = chainOf(trip, item, person.id);
+  const current = packedInFor(item, person.id);
+  const holder = carrierOf(item, person.id);
+  const holderName = people.find(p => p.id === holder)?.name;
+
+  const choose = (pick: PackedIn | null) => {
+    onChange(canBeJustMine && justMine ? person.id : null, pick);
+    setPicking(false);
+    setQuery('');
+    setNewPlace('');
+  };
+
+  const needle = query.trim().toLowerCase();
+  const places = placesOf(trip).filter(name => !needle || name.toLowerCase().includes(needle));
+  const groups = trip.categories
+    .map(category => ({
+      category,
+      items: category.items.filter(candidate =>
+        (!needle || candidate.name.toLowerCase().includes(needle)) && canPackIn(trip, item, person.id, candidate)),
+    }))
+    .filter(group => group.items.length > 0);
+  const typedPlace = cleanPlaceName(newPlace);
+
+  return (
+    <div className="pk-field">
+      <span className="pk-label">Packed in</span>
+      <div className={`pk-packed${chain.length ? ' set' : ''}`}>
+        <button type="button" className="pk-packed-main" onClick={() => setPicking(open => !open)} aria-expanded={picking}>
+          {chain.length ? (
+            <span className="pk-crumb">
+              <strong>{stepName(chain[0], person.id, people)}</strong>
+              {chain.slice(1).map((step, index) => (
+                <span key={index}> › {stepName(step, person.id, people)}</span>
+              ))}
+            </span>
+          ) : (
+            <span className="pk-crumb pk-crumb-empty">Not in anything</span>
+          )}
+        </button>
+        {current ? (
+          <button type="button" className="pk-packed-action" onClick={() => choose(null)}>Clear</button>
+        ) : (
+          <button type="button" className="pk-packed-action" onClick={() => setPicking(open => !open)}>
+            {picking ? 'Close' : 'Choose'}
+          </button>
+        )}
+      </div>
+      {holder !== person.id && holderName && (
+        <p className="pk-hint">{holderName} carries this, so it goes in {holderName}'s things.</p>
+      )}
+
+      {picking && (
+        <div className="pk-picker">
+          {canBeJustMine && (
+            <label className="pk-switch pk-picker-scope">
+              <input type="checkbox" checked={justMine} onChange={e => setJustMine(e.target.checked)} />
+              <span>Only for {person.name}</span>
+            </label>
+          )}
+          <input
+            ref={searchRef}
+            type="search"
+            className="pk-picker-search"
+            placeholder="Search all lists…"
+            aria-label="Search places and items"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+          />
+          <div className="pk-picker-list">
+            <div className="pk-picker-group">Places</div>
+            {places.map(name => (
+              <button
+                key={name}
+                type="button"
+                className={`pk-picker-opt${current?.place && samePick(current, { place: name }) ? ' selected' : ''}`}
+                onClick={() => choose({ place: name })}
+              >
+                <span>{current?.place === name ? '✓ ' : ''}{name}</span>
+                <small>place</small>
+              </button>
+            ))}
+            <form
+              className="pk-picker-new"
+              onSubmit={e => {
+                e.preventDefault();
+                if (typedPlace) choose({ place: typedPlace });
+              }}
+            >
+              <input
+                type="text"
+                placeholder="New place, e.g. Sam's car"
+                aria-label="New place name"
+                value={newPlace}
+                maxLength={60}
+                onChange={e => setNewPlace(e.target.value)}
+              />
+              <button type="submit" disabled={!typedPlace}>Add</button>
+            </form>
+
+            {groups.map(({ category, items }) => (
+              <div key={category.id}>
+                <div className="pk-picker-group">{category.name}</div>
+                {items.map(candidate => {
+                  const selected = current?.itemId === candidate.id;
+                  const where = parentOf(trip, candidate, holder);
+                  return (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      className={`pk-picker-opt${selected ? ' selected' : ''}`}
+                      onClick={() => choose({ itemId: candidate.id })}
+                    >
+                      <span>{selected ? '✓ ' : ''}{candidate.name}</span>
+                      <small>{where ? `in ${stepName(where, holder, people)}` : ''}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+            {groups.length === 0 && needle && places.length === 0 && (
+              <p className="pk-hint">Nothing matches. Add it as a new place above.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface InsideListProps {
+  item: Item;
+  person: Person;
+  people: Person[];
+  trip: Trip;
+  isBringing: boolean;
+  onOpenItem: (itemId: string) => void;
+}
+
+/** Everything packed in this copy, nested, from every list. */
+function InsideList({ item, person, people, trip, isBringing, onOpenItem }: InsideListProps) {
+  const nodes = nestedContents(trip, { itemId: item.id, personId: person.id });
+  if (nodes.length === 0) return null;
+  // Only items on this list can open here; the rest are on their own list's tab
+  const listId = trip.categories.find(category => category.items.some(entry => entry.id === item.id))?.id;
+  const ownerLabel = (copy: ItemCopy) =>
+    people.length > 1 && copy.personId !== person.id ? people.find(p => p.id === copy.personId)?.name : undefined;
+  return (
+    <div className="pk-field">
+      <span className="pk-label">Inside ({nodes.length})</span>
+      {!isBringing && (
+        <p className="pk-hint pk-hint-warn">
+          {nodes.length === 1 ? '1 thing is' : `${nodes.length} things are`} still packed in this. Move {nodes.length === 1 ? 'it' : 'them'} somewhere else.
+        </p>
+      )}
+      <ul className="pk-inside">
+        {nodes.map(node => {
+          const status = getStatus(node.item, node.personId);
+          const owner = ownerLabel(node);
+          return (
+            <li key={`${node.item.id}:${node.personId}`} style={{ paddingLeft: `${node.depth * 1.25}rem` }}>
+              <button type="button" disabled={node.category.id !== listId} onClick={() => onOpenItem(node.item.id)}>
+                <span className="pk-inside-name">
+                  {node.item.name}
+                  <small>{[owner, node.category.name].filter(Boolean).join(' · ')}</small>
+                </span>
+                <span className={`pk-inside-status pk-status-text-${PACKED_STATUSES.includes(status) ? 'done' : 'todo'}`}>
+                  {statusLabel(status)}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
