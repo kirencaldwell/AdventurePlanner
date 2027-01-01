@@ -4,6 +4,7 @@ import { DEFAULT_STATUSES } from './constants';
 import { calcPersonPackingStats, formatWeight, renderTextWithLinks, toOz } from './tripUtils';
 import type { Category, GearClosetItem, Item, NewItemOptions, PackedIn, Person, StatusId, Trip } from './types';
 import { allCopies, canPackIn, carrierOf, chainOf, cleanPlaceName, directContents, hasOwnPackedIn, nestedContents, packedInFor, parentOf, placesOf, type ChainStep, type ItemCopy } from './packedIn';
+import { personColorStyle } from './personColors';
 import './PackingListTab.css';
 
 interface PackingListTabProps {
@@ -256,6 +257,9 @@ export function PackingListTab({
     );
   };
 
+  // With 2+ packers each person's list gets their own background color
+  const tinted = people.length > 1 && Boolean(person);
+
   const summaryParts: string[] = [];
   if (person && personStats && !columns) {
     summaryParts.push(`${personStats.packedCount} of ${personStats.totalCount} packed`);
@@ -273,7 +277,10 @@ export function PackingListTab({
 
   return (
     <div className={`pk-view${columns ? ' columns' : ''}`}>
-      <div className="pk-card">
+      <div
+        className={`pk-card${tinted && !columns ? ' pk-tinted' : ''}`}
+        style={tinted && !columns ? personColorStyle(people, person?.id) : undefined}
+      >
         <header className="pk-head">
           <div className="pk-title-row">
             <div className="pk-title">
@@ -359,7 +366,12 @@ export function PackingListTab({
               const columnSkipped = activeCategory.items.filter(item => getStatus(item, p.id) === 'not-bringing');
               const complete = stats && stats.totalCount > 0 && stats.packedCount === stats.totalCount;
               return (
-                <section key={p.id} className={`pk-column${complete ? ' complete' : ''}`} aria-label={`${p.name}'s list`}>
+                <section
+                  key={p.id}
+                  className={`pk-column pk-tinted${complete ? ' complete' : ''}`}
+                  style={personColorStyle(people, p.id)}
+                  aria-label={`${p.name}'s list`}
+                >
                   <header className="pk-column-head">
                     <span className="pk-avatar" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || '?'}</span>
                     <h3>{p.name || 'Unnamed'}{currentUserId && p.userId === currentUserId ? ' (you)' : ''}</h3>
@@ -414,6 +426,7 @@ export function PackingListTab({
                       role="tab"
                       aria-selected={isActive}
                       className={`pk-person ${isActive ? 'active' : ''}`}
+                      style={personColorStyle(people, p.id)}
                       onClick={() => setChosenPersonId(p.id)}
                     >
                       <span className="pk-avatar" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase() || '?'}</span>
@@ -528,7 +541,7 @@ interface StatusStripProps {
   onChange: (statusId: StatusId) => void;
 }
 
-function StatusStrip({ itemName, status, onChange }: StatusStripProps) {
+export function StatusStrip({ itemName, status, onChange }: StatusStripProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const isQuick = QUICK_STATUSES.some(s => s.id === status);

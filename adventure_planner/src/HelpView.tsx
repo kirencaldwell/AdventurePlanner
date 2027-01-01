@@ -102,11 +102,11 @@ const HELP_TOPICS: HelpTopic[] = [
     clipAlt: 'Tapping statuses on packing rows, adding an item and opening an item’s details',
     steps: [
       <>Open <b>Packing</b>, then pick a list from the chips. <b>+ New list</b> adds one.</>,
-      <>Pick whose list you’re looking at in the row of people at the top. It stays pinned while you scroll.</>,
+      <>Pick whose list you’re looking at in the row of people at the top. It stays pinned while you scroll. Each person has their own background color, the same on every list, so you can tell at a glance whose list you’re on.</>,
       <>Each item has a status strip. Tap <b>Not packed</b>, <b>Set aside</b>, <b>Packed</b> or <b>In car</b> to set it in one tap. <b>⋯</b> has the rest: Not Bringing, Needs charging and Need to buy.</>,
       <>Tap the green <b>+</b> button to add items. Type a name and press Enter, and keep adding. Matching Gear Closet items show up as you type. Tap <b>Done</b> when finished.</>,
       <>Tap an item’s name to open its details: every status, quantity, who carries it, a link to your Gear Closet item, and <b>Shared group gear</b>.</>,
-      <><b>Not packed</b> lists everything still left, for each person.</>,
+      <><b>Not packed</b> lists everything still left, grouped by person in their color. Each item has the same status strip, so you can set statuses right there. Items you change stay on screen (crossed out) until you leave, so a mis-tap is easy to undo. Tap an item to open its list.</>,
     ],
     tips: [
       <>The <b>Group Gear</b> list is for shared things like the tent and stove. Set who brings and who carries each one.</>,
